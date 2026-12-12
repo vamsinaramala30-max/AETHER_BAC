@@ -2,13 +2,13 @@ import { Router } from 'express';
 import { adminController } from './admin.controller';
 import { authenticate } from '../../middleware/auth.middleware';
 import { requireAdmin } from '../../middleware/admin.middleware';
-import { strictRateLimiter } from '../../middleware/rateLimit.middleware';
+import { loginRateLimiters, mfaRateLimiter } from '../../middleware/rateLimit.middleware';
 
 const router = Router();
 
-// Public Rate-Limited Auth
-router.post('/login', strictRateLimiter, adminController.login);
-router.post('/mfa/verify', strictRateLimiter, adminController.verifyMfa);
+// Public Rate-Limited Auth (independent counters, not shared with other endpoints)
+router.post('/login', ...loginRateLimiters, adminController.login);
+router.post('/mfa/verify', mfaRateLimiter, adminController.verifyMfa);
 
 // Protected Admin Zone
 router.use(authenticate, requireAdmin);
