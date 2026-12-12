@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { securityConfig, logger } from '../config';
 import { db } from '../database/client';
+import { hasValidAccessClaims } from '../auth/token-security';
 
 export interface AuthenticatedUser {
   id: string;
@@ -33,6 +34,10 @@ declare global {
   }
 }
 
+const reject = (res: Response, status: number, code: string, message: string): void => {
+  res.status(status).json({ success: false, error: { code, message } });
+};
+
 /**
  * Middleware enforcing JWT Authentication.
  * Expects Bearer token in the 'Authorization' header.
@@ -51,13 +56,12 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
       if (process.env.ALLOW_UNSAFE_QUERY_TOKEN === 'true' && rawQueryToken) {
         token = rawQueryToken;
       } else if (!authHeader) {
-        res.status(401).json({
-          success: false,
-          error: {
-            code: 'QUERY_TOKEN_DISALLOWED',
-            message: 'Authentication tokens in URL query parameters are rejected. Please use Authorization header.',
-          },
-        });
+        reject(
+          res,
+          401,
+          'QUERY_TOKEN_DISALLOWED',
+          'Authentication tokens in URL query parameters are rejected. Please use Authorization header.',
+        );
         return;
       }
     }
@@ -67,52 +71,46 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
     }
 
     if (!token) {
-      res.status(401).json({
-        success: false,
-        error: {
-          code: 'UNAUTHORIZED',
-          message: 'Access denied. Missing or malformed authorization token.',
-        },
-      });
+      reject(res, 401, 'UNAUTHORIZED', 'Access denied. Missing or malformed authorization token.');
       return;
     }
 
     const decoded = jwt.verify(token, securityConfig.jwt.secret, {
       algorithms: ['HS256'],
     }) as AuthenticatedUser;
+
+    // Purpose-scoped tokens (e.g. MFA tickets) and tokens without a real user UUID are not sessions.
+    if (!hasValidAccessClaims(decoded)) {
+      reject(res, 401, 'INVALID_TOKEN', 'Invalid authorization token.');
+      return;
+    }
+
     req.user = decoded;
 
-    // Server-side session / token invalidation check (SEC-P1A)
-    if (isValidUuid(decoded.id) && db && typeof (db as any).user?.findUnique === 'function') {
+    // Server-side session / token invalidation + suspension check (SEC-P1A, V2)
+    if (db && typeof (db as any).user?.findUnique === 'function') {
       const userRecord = await (db as any).user.findUnique({
         where: { id: decoded.id },
-        select: { tokenVersion: true },
+        select: { tokenVersion: true, deletedAt: true },
       });
 
       if (!userRecord) {
-        res.status(401).json({
-          success: false,
-          error: {
-            code: 'USER_NOT_FOUND',
-            message: 'User associated with this token no longer exists.',
-          },
-        });
+        reject(res, 401, 'USER_NOT_FOUND', 'User associated with this token no longer exists.');
         return;
       }
 
       if ((decoded.tokenVersion ?? 0) !== userRecord.tokenVersion) {
-        res.status(401).json({
-          success: false,
-          error: {
-            code: 'REVOKED_TOKEN',
-            message: 'Session has been invalidated. Please log in again.',
-          },
-        });
+        reject(res, 401, 'REVOKED_TOKEN', 'Session has been invalidated. Please log in again.');
+        return;
+      }
+
+      if (userRecord.deletedAt) {
+        reject(res, 403, 'ACCOUNT_SUSPENDED', 'This account has been suspended.');
         return;
       }
     }
 
-    // Workspace membership and tenant boundary validation across headers, query, and request body (AUDIT-HIGH-03 / SEC-08)
+    // Workspace membership and tenant boundary validation (AUDIT-HIGH-03 / SEC-08)
     const rawHeader = req.headers['x-workspace-id'];
     const headerWorkspaceId = Array.isArray(rawHeader)
       ? rawHeader[0]
@@ -131,35 +129,23 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
 
     for (const candidateId of uniqueCandidateIds) {
       if (!isValidUuid(candidateId)) {
-        res.status(400).json({
-          success: false,
-          error: {
-            code: 'INVALID_WORKSPACE_ID',
-            message: 'Invalid workspace ID format.',
-          },
-        });
+        reject(res, 400, 'INVALID_WORKSPACE_ID', 'Invalid workspace ID format.');
         return;
       }
 
       const userRole = (req.user as any)?.role;
       const isSystemAdmin = userRole === 'ADMIN' || userRole === 'SUPERADMIN' || userRole === 'SUPER_ADMIN';
 
-      if (!isSystemAdmin && isValidUuid(req.user.id) && db && typeof (db as any).workspaceMember?.findFirst === 'function') {
+      if (!isSystemAdmin && db && typeof (db as any).workspaceMember?.findFirst === 'function') {
         const membership = await (db as any).workspaceMember.findFirst({
           where: {
             workspaceId: candidateId,
-            userId: req.user.id,
+            userId: decoded.id,
           },
         });
 
         if (!membership) {
-          res.status(403).json({
-            success: false,
-            error: {
-              code: 'FORBIDDEN_WORKSPACE',
-              message: 'Access denied. You are not a member of the requested workspace.',
-            },
-          });
+          reject(res, 403, 'FORBIDDEN_WORKSPACE', 'Access denied. You are not a member of the requested workspace.');
           return;
         }
       }
@@ -172,31 +158,18 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
     next();
   } catch (error) {
     if (error instanceof jwt.TokenExpiredError) {
-      res.status(401).json({
-        success: false,
-        error: {
-          code: 'TOKEN_EXPIRED',
-          message: 'Authentication token has expired.',
-        },
-      });
+      reject(res, 401, 'TOKEN_EXPIRED', 'Authentication token has expired.');
       return;
     }
 
     logger.warn(`JWT verification failed: ${(error as Error).message}`);
-    res.status(401).json({
-      success: false,
-      error: {
-        code: 'INVALID_TOKEN',
-        message: 'Invalid authorization token.',
-      },
-    });
+    reject(res, 401, 'INVALID_TOKEN', 'Invalid authorization token.');
   }
 };
 
 /**
- * Middleware providing optional JWT Authentication.
- * If Bearer token is present and valid, attaches decoded user to req.user.
- * Otherwise, assigns a default anonymous user context.
+ * Optional JWT Authentication. Attaches the user only if the token is valid
+ * and the account is active; otherwise req.user is undefined.
  */
 export const optionalAuthenticate = async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
   try {
@@ -215,12 +188,22 @@ export const optionalAuthenticate = async (req: Request, _res: Response, next: N
     const decoded = jwt.verify(token, securityConfig.jwt.secret, {
       algorithms: ['HS256'],
     }) as AuthenticatedUser;
-    if (isValidUuid(decoded.id) && db && typeof (db as any).user?.findUnique === 'function') {
+
+    if (!hasValidAccessClaims(decoded)) {
+      req.user = undefined;
+      return next();
+    }
+
+    if (db && typeof (db as any).user?.findUnique === 'function') {
       const userRecord = await (db as any).user.findUnique({
         where: { id: decoded.id },
-        select: { tokenVersion: true },
+        select: { tokenVersion: true, deletedAt: true },
       });
-      if (!userRecord || (decoded.tokenVersion ?? 0) !== userRecord.tokenVersion) {
+      if (
+        !userRecord ||
+        userRecord.deletedAt ||
+        (decoded.tokenVersion ?? 0) !== userRecord.tokenVersion
+      ) {
         req.user = undefined;
         return next();
       }
