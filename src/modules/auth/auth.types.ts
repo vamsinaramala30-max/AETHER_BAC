@@ -36,6 +36,8 @@ export interface OAuthUserPayload {
   email: string;
   fullName: string;
   avatarUrl?: string | null;
+  /** True only when the provider asserts that it verified this email address. */
+  emailVerified?: boolean;
 }
 
 export interface GoogleUserPayload {
@@ -43,4 +45,5 @@ export interface GoogleUserPayload {
   email: string;
   fullName: string;
   avatarUrl?: string | null;
+  emailVerified?: boolean;
 }
