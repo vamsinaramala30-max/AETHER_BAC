@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import { securityConfig, logger } from '../config';
 import { AuthenticatedSocket, AuthenticatedSocketUser } from './socketTypes';
 import { db } from '../database/client';
+import { hasValidAccessClaims } from '../auth/token-security';
 
 export const socketAuthMiddleware = async (
   socket: AuthenticatedSocket,
@@ -22,15 +23,22 @@ export const socketAuthMiddleware = async (
       return next(new Error('Authentication error: Missing authorization token'));
     }
 
-    const decoded = jwt.verify(token, securityConfig.jwt.secret) as AuthenticatedSocketUser & {
+    const decoded = jwt.verify(token, securityConfig.jwt.secret, {
+      algorithms: ['HS256'],
+    }) as AuthenticatedSocketUser & {
       tokenVersion?: number;
     };
 
-    // Server-side token invalidation check
-    if (decoded.id && db && typeof (db as any).user?.findUnique === 'function') {
+    if (!hasValidAccessClaims(decoded)) {
+      logger.warn(`WebSocket auth rejected: token without valid user claims for socket ${socket.id}`);
+      return next(new Error('Authentication error: Invalid authorization token'));
+    }
+
+    // Server-side token invalidation + suspension check
+    if (db && typeof (db as any).user?.findUnique === 'function') {
       const userRecord = await (db as any).user.findUnique({
         where: { id: decoded.id },
-        select: { tokenVersion: true },
+        select: { tokenVersion: true, deletedAt: true },
       });
 
       if (!userRecord) {
@@ -39,6 +47,10 @@ export const socketAuthMiddleware = async (
 
       if ((decoded.tokenVersion ?? 0) !== userRecord.tokenVersion) {
         return next(new Error('Authentication error: Session has been revoked'));
+      }
+
+      if (userRecord.deletedAt) {
+        return next(new Error('Authentication error: Account suspended'));
       }
     }
 
@@ -56,7 +68,7 @@ export const socketAuthMiddleware = async (
         return next(new Error('Authentication error: Invalid workspace ID format'));
       }
 
-      if (decoded.id && db && typeof (db as any).workspaceMember?.findFirst === 'function') {
+      if (db && typeof (db as any).workspaceMember?.findFirst === 'function') {
         const membership = await (db as any).workspaceMember.findFirst({
           where: {
             workspaceId: requestedWorkspaceId,
@@ -68,9 +80,7 @@ export const socketAuthMiddleware = async (
           logger.warn(
             `WebSocket auth rejected: User ${decoded.id} is not a member of requested workspace ${requestedWorkspaceId}`,
           );
-          return next(
-            new Error('Authentication error: Access denied to requested workspace'),
-          );
+          return next(new Error('Authentication error: Access denied to requested workspace'));
         }
       }
 
@@ -90,4 +100,3 @@ export const socketAuthMiddleware = async (
     next(new Error('Authentication error: Invalid authorization token'));
   }
 };
-
