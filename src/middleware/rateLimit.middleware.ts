@@ -1,66 +1,95 @@
 import rateLimit from 'express-rate-limit';
-import { Request } from 'express';
+import { Request, RequestHandler } from 'express';
 import {
   rateLimitConfig,
   strictRateLimitConfig,
+  loginAccountRateLimitConfig,
+  loginIpRateLimitConfig,
+  registerRateLimitConfig,
+  mfaRateLimitConfig,
+  accountActionRateLimitConfig,
+  contactRateLimitConfig,
   aiRateLimitConfig,
   uploadRateLimitConfig,
   automationRateLimitConfig,
   searchRateLimitConfig,
 } from '../config';
+import { verifyMfaTicket } from '../auth/token-security';
 
-/**
- * Key generator that uses authenticated user ID if available, falling back to IP.
- * This prevents multi-tenant collisions on shared IP gateways while ensuring strict per-user quotas.
- */
+const clientIp = (req: Request): string => req.ip || req.socket.remoteAddress || 'unknown-ip';
+
+const normalizeEmail = (value: unknown): string =>
+  typeof value === 'string' ? value.trim().toLowerCase().slice(0, 254) : '';
+
+/** Authenticated user ID if available, falling back to IP. */
 export const userAwareKeyGenerator = (req: Request): string => {
   const userId = (req as any).user?.id || (req as any).user?.userId;
   if (userId) return `user_${userId}`;
-  return req.ip || req.socket.remoteAddress || 'anonymous_ip';
+  return clientIp(req);
 };
 
-/**
- * Standard global rate limiter middleware.
- */
+/** One counter per (IP, email): other users on the same IP are not affected by one bad actor. */
+export const loginKeyGenerator = (req: Request): string =>
+  `login:${clientIp(req)}:${normalizeEmail((req.body as any)?.email)}`;
+
+/** One counter per account behind a valid MFA ticket; otherwise per IP. */
+export const mfaKeyGenerator = (req: Request): string => {
+  const ticket = (req.body as any)?.mfaTicket;
+  const claims = typeof ticket === 'string' ? verifyMfaTicket(ticket) : null;
+  return claims ? `mfa:${claims.userId}` : `mfa-ip:${clientIp(req)}`;
+};
+
 export const globalRateLimiter = rateLimit({
   ...rateLimitConfig,
   keyGenerator: userAwareKeyGenerator,
 });
 
 /**
- * Strict rate limiter middleware intended for authentication, password resets, and high-security endpoints.
+ * @deprecated Shared counter: every route using it shares ONE counter.
+ * Kept so existing routes keep working; prefer the dedicated limiters below.
  */
 export const strictRateLimiter = rateLimit(strictRateLimitConfig);
 
-/**
- * AI endpoint rate limiter (protects LLM and model inference CPU/GPU from abuse).
- */
+export const loginIpLimiter = rateLimit(loginIpRateLimitConfig);
+
+export const loginAccountLimiter = rateLimit({
+  ...loginAccountRateLimitConfig,
+  keyGenerator: loginKeyGenerator,
+});
+
+/** Use as: router.post('/login', ...loginRateLimiters, ...) */
+export const loginRateLimiters: RequestHandler[] = [loginIpLimiter, loginAccountLimiter];
+
+export const registerRateLimiter = rateLimit(registerRateLimitConfig);
+
+export const mfaRateLimiter = rateLimit({
+  ...mfaRateLimitConfig,
+  keyGenerator: mfaKeyGenerator,
+});
+
+export const accountActionRateLimiter = rateLimit({
+  ...accountActionRateLimitConfig,
+  keyGenerator: userAwareKeyGenerator,
+});
+
+export const contactRateLimiter = rateLimit(contactRateLimitConfig);
+
 export const aiRateLimiter = rateLimit({
   ...aiRateLimitConfig,
   keyGenerator: userAwareKeyGenerator,
 });
 
-/**
- * Upload endpoint rate limiter (protects disk storage and multipart parsing).
- */
 export const uploadRateLimiter = rateLimit({
   ...uploadRateLimitConfig,
   keyGenerator: userAwareKeyGenerator,
 });
 
-/**
- * Automation execution and management rate limiter.
- */
 export const automationRateLimiter = rateLimit({
   ...automationRateLimitConfig,
   keyGenerator: userAwareKeyGenerator,
 });
 
-/**
- * Search and RAG retrieval rate limiter.
- */
 export const searchRateLimiter = rateLimit({
   ...searchRateLimitConfig,
   keyGenerator: userAwareKeyGenerator,
 });
-
