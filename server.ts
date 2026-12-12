@@ -72,6 +72,8 @@ export const auditLogger = winston.createLogger({
 });
 
 const app: express.Express = express();
+import { resolveTrustProxy } from './src/config/trustProxy';
+app.set('trust proxy', resolveTrustProxy(env.TRUST_PROXY));
 
 // ============================================================================
 // Security & Parsing Middleware
