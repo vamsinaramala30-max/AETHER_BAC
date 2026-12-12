@@ -160,6 +160,7 @@ passport.use(
           email,
           fullName,
           avatarUrl,
+          emailVerified,
         };
 
         logger.info(`Google OAuth profile received for ${email}.`);
