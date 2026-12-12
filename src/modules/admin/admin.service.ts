@@ -14,6 +14,7 @@ import {
   AdminAuditLogQueryOptions,
   AdminLoginResult,
 } from './admin.types';
+import { signMfaTicket, verifyMfaTicket, findRecoveryCodeIndex, hashToken, newJti } from '../../auth/token-security';
 
 export class AdminService {
   /**
