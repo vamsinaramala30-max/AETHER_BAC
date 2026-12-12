@@ -1,4 +1,4 @@
-import dotenv from 'dotenv';
+7import dotenv from 'dotenv';
 import path from 'path';
 import { z } from 'zod';
 
@@ -108,7 +108,7 @@ const envSchema = z.object({
     .string()
     .min(32, 'JWT_SECRET must be at least 32 characters long'),
 
-  JWT_EXPIRES_IN: z.string().default('7d'),
+  JWT_EXPIRES_IN: z.string().default('15m'), 
 
   JWT_REFRESH_SECRET: z
     .string()
