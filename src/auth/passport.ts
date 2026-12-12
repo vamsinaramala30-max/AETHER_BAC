@@ -128,7 +128,10 @@ passport.use(
         /**
          * Google email.
          */
-        const email = profile.emails?.[0]?.value?.trim().toLowerCase();
+                const emailEntry = profile.emails?.[0] as { value?: string; verified?: boolean | string } | undefined;
+        const email = emailEntry?.value?.trim().toLowerCase();
+        const rawVerified = emailEntry?.verified ?? (profile as any)._json?.email_verified;
+        const emailVerified = rawVerified === true || rawVerified === 'true';
 
         if (!email) {
           throw new Error('No email found in Google profile.');
