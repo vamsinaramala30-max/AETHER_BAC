@@ -1,5 +1,6 @@
 import { User, Session, OAuthAccount, Prisma } from '@prisma/client';
 import { PrismaService, TransactionClient } from '../../database/prisma';
+import { storedTokenForms } from '../../auth/token-security';
 
 export class AuthRepository extends PrismaService {
   public async findUserByEmail(email: string, tx?: TransactionClient): Promise<any | null> {
@@ -44,6 +45,7 @@ export class AuthRepository extends PrismaService {
     });
   }
 
+  /** `data.refreshToken` must already be the hashed form (see hashToken). */
   public async createSession(
     data: Prisma.SessionCreateInput,
     tx?: TransactionClient,
@@ -52,10 +54,29 @@ export class AuthRepository extends PrismaService {
     return client.session.create({ data });
   }
 
+  /** Accepts the RAW refresh token; matches both hashed and legacy plain rows. */
   public async findSessionByToken(refreshToken: string): Promise<Session | null> {
-    return this.prisma.session.findUnique({
-      where: { refreshToken },
+    return this.prisma.session.findFirst({
+      where: { refreshToken: { in: storedTokenForms(refreshToken) } },
       include: { user: true },
+    });
+  }
+
+  /**
+   * Atomically claims (deletes and returns) the session for a raw refresh token.
+   * Two concurrent callers cannot both succeed: the loser's deleteMany count is 0.
+   */
+  public async consumeSession(
+    refreshToken: string,
+  ): Promise<(Session & { user: User }) | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const session = await tx.session.findFirst({
+        where: { refreshToken: { in: storedTokenForms(refreshToken) } },
+        include: { user: true },
+      });
+      if (!session) return null;
+      const { count } = await tx.session.deleteMany({ where: { id: session.id } });
+      return count === 1 ? session : null;
     });
   }
 
@@ -64,16 +85,12 @@ export class AuthRepository extends PrismaService {
     tx?: TransactionClient,
   ): Promise<Session | null> {
     const client = tx || this.prisma;
-    try {
-      return await client.session.delete({
-        where: { refreshToken },
-      });
-    } catch (err: any) {
-      if (err?.code === 'P2025') {
-        return null;
-      }
-      throw err;
-    }
+    const existing = await client.session.findFirst({
+      where: { refreshToken: { in: storedTokenForms(refreshToken) } },
+    });
+    if (!existing) return null;
+    await client.session.deleteMany({ where: { id: existing.id } });
+    return existing;
   }
 
   public async findOAuthAccount(
@@ -117,10 +134,6 @@ export class AuthRepository extends PrismaService {
     const cachedWorkspaceId = user.memberships?.[0]?.workspaceId;
     const hasCachedSettings = Boolean(user.settings);
 
-    if (cachedWorkspaceId && hasCachedSettings) {
-      return cachedWorkspaceId;
-    }
-
     const [membership, settings] = await Promise.all([
       cachedWorkspaceId
         ? Promise.resolve({ workspaceId: cachedWorkspaceId })
@@ -133,6 +146,10 @@ export class AuthRepository extends PrismaService {
             where: { userId: user.id },
           }),
     ]);
+
+    if (cachedWorkspaceId && hasCachedSettings) {
+      return cachedWorkspaceId;
+    }
 
     let workspaceId: string;
 
