@@ -279,7 +279,7 @@ const envSchema = z.object({
 
       return parsed;
     })
-    .default('100'),
+    .default('300'),
 
   // Logging
   LOG_LEVEL: z
