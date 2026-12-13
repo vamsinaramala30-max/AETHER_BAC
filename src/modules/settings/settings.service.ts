@@ -348,7 +348,7 @@ export class SettingsService {
   ): Promise<number> {
     const whereCondition: any = { userId };
     if (currentRefreshToken) {
-      whereCondition.refreshToken = { not: currentRefreshToken };
+           whereCondition.refreshToken = { notIn: storedTokenForms(currentRefreshToken) };
     }
     const result = await db.session.deleteMany({
       where: whereCondition,
