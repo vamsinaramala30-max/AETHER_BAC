@@ -242,6 +242,8 @@ const envSchema = z.object({
 
   // CORS and security
   CORS_ORIGIN: z.string().default('*'),
+  TRUST_PROXY: z.string().default('0'),
+
 
   RATE_LIMIT_WINDOW_MS: z
     .string()
