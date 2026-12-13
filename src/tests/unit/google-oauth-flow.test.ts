@@ -1,10 +1,17 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import passport from 'passport';
 import { authController } from '../../modules/auth/auth.controller';
 
 describe('Google OAuth Callback Flow & Unbound Method Safety', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.stubEnv('GOOGLE_CLIENT_ID', 'ci-only-google-client-id');
+    vi.stubEnv('GOOGLE_CLIENT_SECRET', 'ci-only-google-client-secret');
+    vi.stubEnv('GOOGLE_CALLBACK_URL', 'http://localhost:3000/api/auth/google/callback');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it('handles googleCallback when passed as a detached function reference without throwing TypeError', async () => {
