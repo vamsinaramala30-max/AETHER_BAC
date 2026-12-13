@@ -7,8 +7,8 @@
   "scripts": {
     "dev": "nodemon",
     "build": "prisma generate && tsc",
-    "start": "npm run build && node dist/server.js",
-    "start:prod": "npm run build && node dist/server.js",
+        "start": "node -e \"require('fs').existsSync('dist/server.js') || require('child_process').execSync('npm run build',{stdio:'inherit'})\" && node dist/server.js",
+    "start:prod": "node -e \"require('fs').existsSync('dist/server.js') || require('child_process').execSync('npm run build',{stdio:'inherit'})\" && node dist/server.js",
     "lint": "eslint \"src/**/*.ts\"",
     "lint:fix": "eslint \"src/**/*.ts\" --fix",
     "format": "prettier --write \"**/*.{ts,js,json,md,yml,yaml}\"",
