@@ -4,6 +4,8 @@ import { redisConfig } from '../config/redis';
 import { emailService } from '../modules/notification/email.service';
 import { healthController } from '../modules/health/health.controller';
 import Redis from 'ioredis';
+import { authenticate } from '../middleware/auth.middleware';
+import { requireAdmin } from '../middleware/admin.middleware';
 
 const router = Router();
 
