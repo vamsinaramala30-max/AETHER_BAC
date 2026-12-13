@@ -198,7 +198,7 @@ describe('AETHER_MODEL Native Integration & BLOCKED_BY_WEIGHTS Verification', ()
     expect(status.message).toContain('aether');
   });
 
-  it('live non-streaming generate against running AETHER_MODEL server', async () => {
+  it.skipIf(!live)('live non-streaming generate against running AETHER_MODEL server', async () => {
     const liveProvider = new AetherModelProvider('http://localhost:5002', 60000);
     const req: GenerationRequest = {
       requestId: 'req_live_test_1',
@@ -216,7 +216,7 @@ describe('AETHER_MODEL Native Integration & BLOCKED_BY_WEIGHTS Verification', ()
     }
   }, 60000);
 
-  it('live streaming generateStream against running AETHER_MODEL server', async () => {
+  it.skipIf(!live)('live streaming generateStream against running AETHER_MODEL server', async () => {
     const liveProvider = new AetherModelProvider('http://localhost:5002', 60000);
     const req: StreamingGenerationRequest = {
       requestId: 'req_live_stream_1',
