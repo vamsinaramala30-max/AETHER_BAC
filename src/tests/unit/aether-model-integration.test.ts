@@ -7,6 +7,8 @@ import type {
   StreamingGenerationRequest,
 } from '../../modules/ai/llm/llm-types.js';
 
+const live = process.env.AETHER_MODEL_LIVE === '1';
+
 describe('AETHER_MODEL Native Integration & BLOCKED_BY_WEIGHTS Verification', () => {
   let aetherProvider: AetherModelProvider;
 
