@@ -125,6 +125,7 @@ app.use(passport.session());
 import { correlationMiddleware } from './src/middleware/correlation.middleware';
 import { healthController } from './src/modules/health/health.controller';
 import { metrics } from './src/modules/ai/observability/metrics';
+import { requireMetricsToken } from './src/middleware/metricsAccess.middleware';
 
 app.use(correlationMiddleware);
 
@@ -137,7 +138,7 @@ app.get('/health', (req: Request, res: Response) => healthController.checkHealth
 app.get('/ready', (req: Request, res: Response) => healthController.getReadiness(req, res));
 app.get('/live', (req: Request, res: Response) => healthController.getLiveness(req, res));
 
-app.get('/metrics', (_req: Request, res: Response) => {
+app.get('/metrics', requireMetricsToken, (_req: Request, res: Response) => {
   res.setHeader('Content-Type', 'text/plain; version=0.0.4');
   res.status(200).send(metrics.toPrometheus());
 });
