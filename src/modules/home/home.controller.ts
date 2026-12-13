@@ -6,7 +6,7 @@ export class HomeController {
 
   async getHomeFeed(req: Request, res: Response): Promise<void> {
     const workspaceId = req.query.workspaceId as string;
-    const userId = (req as any).user?.id || req.headers['x-user-id'];
+    const userId = (req as any).user?.id
 
     if (!userId || !workspaceId) {
       res.status(400).json({ error: 'userId and workspaceId are required' });
