@@ -321,7 +321,7 @@ export class SettingsService {
         ipAddress: s.ipAddress || '127.0.0.1',
         createdAt: s.createdAt,
         expiresAt: s.expiresAt,
-        isCurrent: currentRefreshToken ? s.refreshToken === currentRefreshToken : false,
+                isCurrent: currentRefreshToken ? storedTokenForms(currentRefreshToken).includes(s.refreshToken) : false,
       };
     });
   }
