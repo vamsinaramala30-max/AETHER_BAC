@@ -52,8 +52,8 @@ jobs:
         run: npx prisma generate
       - name: Typecheck
         run: npm run typecheck
-      - name: Build
-        run: npx tsc
+      - name: Apply database migrations
+        run: npx prisma migrate deploy
       - name: Unit tests
         env:
           # Some tests read DIRECT_URL from the environment; keep it empty so they use their own inputs.
