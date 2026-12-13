@@ -21,6 +21,8 @@ env:
   JWT_SECRET: ci-only-jwt-secret-0123456789abcdef0123456789abcdef
   JWT_REFRESH_SECRET: ci-only-refresh-secret-0123456789abcdef0123456789
   SESSION_SECRET: ci-only-session-secret-0123456789abcdef0123456789
+  CORS_ORIGIN: https://aether-fro-lime.vercel.app
+  VAPID_PUBLIC_KEY: ci-only-fake-vapid-public-key-0123456789
 
 jobs:
   verify:
@@ -52,6 +54,8 @@ jobs:
         run: npx prisma generate
       - name: Typecheck
         run: npm run typecheck
+      - name: Build
+        run: npx tsc
       - name: Apply database migrations
         run: npx prisma migrate deploy
       - name: Unit tests
@@ -80,7 +84,7 @@ jobs:
               const name = String(f.name).replace(cwd, '');
               const failed = (f.assertionResults || []).filter((t) => t.status === 'failed');
               for (const t of failed) {
-                const msg = String((t.failureMessages || [''])[0]).split('\n')[0].slice(0, 240);
+                const msg = String((t.failureMessages || [''])[0]).split('\n').slice(0, 3).join(' | ').slice(0, 400);
                 out.push(`- ${name} > ${t.fullName}\n    ${msg}`);
               }
               if (f.status === 'failed' && failed.length === 0) {
