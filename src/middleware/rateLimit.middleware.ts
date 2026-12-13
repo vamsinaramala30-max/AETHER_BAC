@@ -1,4 +1,4 @@
-import rateLimit from 'express-rate-limit';
+import rateLimit, { RateLimitExceededEventHandler } from 'express-rate-limit';
 import { Request, RequestHandler } from 'express';
 import {
   rateLimitConfig,
@@ -13,10 +13,35 @@ import {
   uploadRateLimitConfig,
   automationRateLimitConfig,
   searchRateLimitConfig,
+  logger,
 } from '../config';
 import { verifyMfaTicket } from '../auth/token-security';
+import { JWTService } from '../auth/jwt';
+import { clientIp, createIdentityResolver } from './rateLimitIdentity';
 
-const clientIp = (req: Request): string => req.ip || req.socket.remoteAddress || 'unknown-ip';
+/** Who is calling, resolved before the auth middleware runs (verified user id, else IP). */
+const resolveIdentity = createIdentityResolver((token) =>
+  JWTService.verifyAccessToken(token, { algorithms: ['HS256'] }),
+);
+
+/** A signed-in user gets this many times the anonymous allowance (an app page makes many calls). */
+const AUTHENTICATED_LIMIT_MULTIPLIER = 5;
+
+/**
+ * Replaces the silent default: writes one log line when a limit is hit, so Render logs show
+ * which limiter fired, for whom (user or IP) and how many proxy hops the request carried.
+ * Never logs emails, tokens or request bodies.
+ */
+const logAndReject =
+  (limiterName: string): RateLimitExceededEventHandler =>
+  (req, res, _next, options) => {
+    const forwarded = req.headers['x-forwarded-for'];
+    const hops = typeof forwarded === 'string' ? forwarded.split(',').length : 0;
+    logger.warn(
+      `Rate limit reached: limiter=${limiterName} caller=${resolveIdentity(req).authenticated ? 'user' : 'ip'} ip=${req.ip} forwardedHops=${hops} ${req.method} ${req.originalUrl.split('?')[0]}`,
+    );
+    res.status(options.statusCode).send(options.message);
+  };
 
 const normalizeEmail = (value: unknown): string =>
   typeof value === 'string' ? value.trim().toLowerCase().slice(0, 254) : '';
@@ -39,9 +64,19 @@ export const mfaKeyGenerator = (req: Request): string => {
   return claims ? `mfa:${claims.userId}` : `mfa-ip:${clientIp(req)}`;
 };
 
+/** Per-user counter for signed-in callers, per-IP for everyone else. */
+export const globalKeyGenerator = (req: Request): string => resolveIdentity(req).key;
+
+const { max: globalAnonymousLimit, ...globalBaseConfig } = rateLimitConfig;
+
 export const globalRateLimiter = rateLimit({
-  ...rateLimitConfig,
-  keyGenerator: userAwareKeyGenerator,
+  ...globalBaseConfig,
+  limit: (req: Request) =>
+    resolveIdentity(req).authenticated
+      ? globalAnonymousLimit * AUTHENTICATED_LIMIT_MULTIPLIER
+      : globalAnonymousLimit,
+  keyGenerator: globalKeyGenerator,
+  handler: logAndReject('global'),
 });
 
 /**
@@ -50,17 +85,24 @@ export const globalRateLimiter = rateLimit({
  */
 export const strictRateLimiter = rateLimit(strictRateLimitConfig);
 
-export const loginIpLimiter = rateLimit(loginIpRateLimitConfig);
+export const loginIpLimiter = rateLimit({
+  ...loginIpRateLimitConfig,
+  handler: logAndReject('login-ip'),
+});
 
 export const loginAccountLimiter = rateLimit({
   ...loginAccountRateLimitConfig,
   keyGenerator: loginKeyGenerator,
+  handler: logAndReject('login-account'),
 });
 
 /** Use as: router.post('/login', ...loginRateLimiters, ...) */
 export const loginRateLimiters: RequestHandler[] = [loginIpLimiter, loginAccountLimiter];
 
-export const registerRateLimiter = rateLimit(registerRateLimitConfig);
+export const registerRateLimiter = rateLimit({
+  ...registerRateLimitConfig,
+  handler: logAndReject('register'),
+});
 
 export const mfaRateLimiter = rateLimit({
   ...mfaRateLimitConfig,
