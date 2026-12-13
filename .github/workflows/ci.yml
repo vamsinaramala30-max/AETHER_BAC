@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: tru
+  cancel-in-progress: true
 
 env:
   HUSKY: '0'
