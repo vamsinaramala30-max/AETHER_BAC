@@ -5,6 +5,8 @@ import { adminService } from '../../modules/admin/admin.service';
 import { requireAdmin } from '../../middleware/admin.middleware';
 import { db } from '../../database/client';
 import { securityConfig } from '../../config';
+// CHANGED: new import (MFA tickets are now signed with a dedicated key)
+import { signMfaTicket, hashRecoveryCode } from '../../auth/token-security';
 
 describe('AETHER Admin Portal & Security Verification Suite', () => {
   beforeEach(() => {
@@ -168,6 +170,29 @@ describe('AETHER Admin Portal & Security Verification Suite', () => {
       expect(result.tokens).toBeUndefined(); // No access token granted yet
     });
 
+    // NEW: the ticket must not be usable as an access token (audit V3)
+    it('issues an MFA ticket that cannot be verified with the access-token secret', async () => {
+      const mock2FAAdmin = {
+        id: '44444444-4444-4444-8444-444444444444',
+        email: 'mfa.admin@aether.internal',
+        role: 'SUPERADMIN',
+        passwordHash: '$2a$10$mockHashedPassword123',
+        is2FAEnabled: true,
+        twoFactorSecret: 'JBSWY3DPEHPK3PXP',
+        deletedAt: null,
+      };
+
+      vi.spyOn(db.user, 'findUnique').mockResolvedValue(mock2FAAdmin as any);
+      vi.spyOn(bcrypt, 'compare').mockResolvedValue(true as never);
+
+      const result = await adminService.adminLogin({
+        email: 'mfa.admin@aether.internal',
+        password: 'ValidPassword#123',
+      });
+
+      expect(() => jwt.verify(result.mfaTicket as string, securityConfig.jwt.secret)).toThrow();
+    });
+
     it('successfully completes login when one-time emergency recovery code is provided', async () => {
       const mock2FAAdmin = {
         id: '44444444-4444-4444-8444-444444444444',
@@ -185,11 +210,8 @@ describe('AETHER Admin Portal & Security Verification Suite', () => {
       vi.spyOn(db.session, 'create').mockResolvedValue({ id: 'sess-mfa' } as any);
       vi.spyOn(db.auditLog, 'create').mockResolvedValue({ id: 'audit-mfa' } as any);
 
-      // Generate valid temporary MFA ticket
-      const ticket = jwt.sign(
-        { userId: mock2FAAdmin.id, email: mock2FAAdmin.email, purpose: 'admin_mfa_challenge' },
-        securityConfig.jwt.secret,
-      );
+      // CHANGED: generate a valid temporary MFA ticket with the dedicated MFA key
+      const ticket = signMfaTicket({ id: mock2FAAdmin.id, email: mock2FAAdmin.email });
 
       const result = await adminService.verifyMfaChallenge({
         mfaTicket: ticket,
@@ -208,10 +230,65 @@ describe('AETHER Admin Portal & Security Verification Suite', () => {
       );
     });
 
+    // NEW: hashed recovery codes are accepted and consumed (audit V9)
+    it('accepts and consumes a hashed recovery code', async () => {
+      const codeA = hashRecoveryCode('HASHED-AAAA-1111');
+      const codeB = hashRecoveryCode('HASHED-BBBB-2222');
+      const mock2FAAdmin = {
+        id: '44444444-4444-4444-8444-444444444444',
+        email: 'mfa.admin@aether.internal',
+        role: 'SUPERADMIN',
+        fullName: 'Super Admin',
+        twoFactorSecret: 'JBSWY3DPEHPK3PXP',
+        twoFactorRecoveryCodes: [codeA, codeB],
+        tokenVersion: 2,
+        deletedAt: null,
+      };
+
+      vi.spyOn(db.user, 'findUnique').mockResolvedValue(mock2FAAdmin as any);
+      const userUpdateSpy = vi.spyOn(db.user, 'update').mockResolvedValue(mock2FAAdmin as any);
+      vi.spyOn(db.session, 'create').mockResolvedValue({ id: 'sess-mfa-2' } as any);
+      vi.spyOn(db.auditLog, 'create').mockResolvedValue({ id: 'audit-mfa-2' } as any);
+
+      const ticket = signMfaTicket({ id: mock2FAAdmin.id, email: mock2FAAdmin.email });
+
+      const result = await adminService.verifyMfaChallenge({
+        mfaTicket: ticket,
+        code: 'HASHED-AAAA-1111',
+      });
+
+      expect(result.mfaRequired).toBe(false);
+      expect(userUpdateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: mock2FAAdmin.id },
+          data: { twoFactorRecoveryCodes: [codeB] },
+        }),
+      );
+    });
+
     it('rejects invalid or expired MFA challenge tickets', async () => {
       await expect(
         adminService.verifyMfaChallenge({
           mfaTicket: 'malformed.tampered.ticket',
+          code: '123456',
+        }),
+      ).rejects.toThrow('MFA challenge session expired or invalid.');
+    });
+
+    // NEW: an old-style ticket signed with the access-token secret is no longer accepted (audit V3)
+    it('rejects a legacy MFA ticket signed with the access-token secret', async () => {
+      const legacyTicket = jwt.sign(
+        {
+          userId: '44444444-4444-4444-8444-444444444444',
+          email: 'mfa.admin@aether.internal',
+          purpose: 'admin_mfa_challenge',
+        },
+        securityConfig.jwt.secret,
+      );
+
+      await expect(
+        adminService.verifyMfaChallenge({
+          mfaTicket: legacyTicket,
           code: '123456',
         }),
       ).rejects.toThrow('MFA challenge session expired or invalid.');
