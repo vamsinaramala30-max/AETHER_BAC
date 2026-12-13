@@ -7,7 +7,7 @@ export class NotificationsController {
 
   async getNotifications(req: Request, res: Response): Promise<void> {
     const query = GetNotificationsQuerySchema.parse(req.query);
-    const userId = (req as any).user?.id || req.headers['x-user-id'];
+    const userId = (req as any).user?.id
 
     if (!userId) {
       res.status(401).json({ error: 'Unauthorized' });
@@ -20,7 +20,7 @@ export class NotificationsController {
 
   async markAsRead(req: Request, res: Response): Promise<void> {
     const body = MarkNotificationReadSchema.parse(req.body);
-    const userId = (req as any).user?.id || req.headers['x-user-id'];
+    const userId = (req as any).user?.id
 
     if (!userId) {
       res.status(401).json({ error: 'Unauthorized' });
