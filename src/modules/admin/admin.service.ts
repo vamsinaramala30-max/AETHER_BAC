@@ -8,13 +8,19 @@ import { AppError } from '../../middleware/error.middleware';
 import { checkRedisHealth } from '../../routes/health.routes';
 import { verifyTotpToken } from './totp.util';
 import {
+  signMfaTicket,
+  verifyMfaTicket,
+  findRecoveryCodeIndex,
+  hashToken,
+  newJti,
+} from '../../auth/token-security';
+import {
   AdminOverviewMetrics,
   AdminUserListItem,
   AdminUserQueryOptions,
   AdminAuditLogQueryOptions,
   AdminLoginResult,
 } from './admin.types';
-import { signMfaTicket, verifyMfaTicket, findRecoveryCodeIndex, hashToken, newJti } from '../../auth/token-security';
 
 export class AdminService {
   /**
@@ -122,16 +128,9 @@ export class AdminService {
     // If 2FA is enabled on this admin account, check for MFA
     if (user.is2FAEnabled) {
       if (!payload.mfaCode) {
-        // Issue short-lived ticket (5 minutes) for the second-factor step
-        const mfaTicket = jwt.sign(
-          {
-            userId: user.id,
-            email: user.email,
-            purpose: 'admin_mfa_challenge',
-          },
-          securityConfig.jwt.secret,
-          { expiresIn: '5m' },
-        );
+        // Issue short-lived ticket (5 minutes) for the second-factor step.
+        // Signed with a dedicated derived key, so it can never act as an access token.
+        const mfaTicket = signMfaTicket(user);
 
         return {
           mfaRequired: true,
@@ -165,13 +164,8 @@ export class AdminService {
     ipAddress?: string;
     userAgent?: string;
   }): Promise<AdminLoginResult> {
-    let decoded: any;
-    try {
-      decoded = jwt.verify(payload.mfaTicket, securityConfig.jwt.secret);
-      if (decoded.purpose !== 'admin_mfa_challenge' || !decoded.userId) {
-        throw new Error('Invalid ticket purpose');
-      }
-    } catch {
+    const decoded = verifyMfaTicket(payload.mfaTicket);
+    if (!decoded) {
       throw new AppError('MFA challenge session expired or invalid. Please sign in again.', 401, 'INVALID_MFA_TICKET');
     }
 
@@ -209,9 +203,9 @@ export class AdminService {
       return true;
     }
 
-    // 2. Check recovery codes if present
+    // 2. Check recovery codes if present (hashed codes and legacy plain codes both match)
     if (Array.isArray(user.twoFactorRecoveryCodes) && user.twoFactorRecoveryCodes.length > 0) {
-      const matchIndex = user.twoFactorRecoveryCodes.findIndex((rc: string) => rc === cleanCode);
+      const matchIndex = findRecoveryCodeIndex(user.twoFactorRecoveryCodes, cleanCode);
       if (matchIndex !== -1) {
         // Consume one-time recovery code
         const updatedCodes = [...user.twoFactorRecoveryCodes];
@@ -257,17 +251,19 @@ export class AdminService {
       expiresIn: (securityConfig.jwt.expiresIn || '15m') as SignOptions['expiresIn'],
     });
 
-    const refreshToken = jwt.sign({ id: user.id }, securityConfig.jwt.refreshSecret, {
+    // Random jti keeps refresh tokens unique even for logins in the same second
+    const refreshToken = jwt.sign({ id: user.id, jti: newJti() }, securityConfig.jwt.refreshSecret, {
       expiresIn: (securityConfig.jwt.refreshExpiresIn || '7d') as SignOptions['expiresIn'],
     });
 
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + 7);
 
+    // Only the keyed hash of the refresh token is stored
     await db.session.create({
       data: {
         userId: user.id,
-        refreshToken,
+        refreshToken: hashToken(refreshToken),
         userAgent: userAgent || null,
         ipAddress: ipAddress || null,
         expiresAt,
@@ -679,8 +675,7 @@ export class AdminService {
         },
       },
     });
-
-    if (!user) {
+if (!user) {
       throw new AppError('User not found.', 404, 'USER_NOT_FOUND');
     }
 
@@ -712,8 +707,7 @@ export class AdminService {
       activityCounts: user._count,
     };
   }
-
-  /**
+/**
    * Paginated audit logs with action and target filtering.
    * Strips any credential fragments from payload.
    */
@@ -781,7 +775,6 @@ export class AdminService {
     let latencyMs = 0;
     let dbVersion = 'Unknown';
     let dbSize = 'Unknown';
-
     try {
       const start = Date.now();
       const versionResult: any = await db.$queryRaw`SELECT version()`;
