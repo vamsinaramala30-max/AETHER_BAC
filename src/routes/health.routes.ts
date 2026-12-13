@@ -110,7 +110,7 @@ router.get('/email', async (_req: Request, res: Response): Promise<void> => {
  * GET /api/v1/health/diagnostics
  * Safe system component diagnostics
  */
-router.get('/diagnostics', async (_req: Request, res: Response): Promise<void> => {
+router.get('/diagnostics', authenticate, requireAdmin, async (_req: Request, res: Response): Promise<void> => {
   try {
     let dbStatus = false;
     try {
