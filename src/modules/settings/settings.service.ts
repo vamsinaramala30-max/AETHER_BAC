@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import { db } from '../../database/client';
 import { emailService } from '../notification/email.service';
 import { logger } from '../../config';
+import { storedTokenForms } from '../../auth/token-security';
 
 export interface UserProfileDTO {
   id: string;
