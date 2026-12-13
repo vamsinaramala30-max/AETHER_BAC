@@ -55,7 +55,43 @@ jobs:
       - name: Build
         run: npx tsc
       - name: Unit tests
-        run: npx vitest run
+        env:
+          # Some tests read DIRECT_URL from the environment; keep it empty so they use their own inputs.
+          DIRECT_URL: ''
+          VITE_CONFIG_NATIVE_IGNORE_WARNING: 'true'
+        run: npx vitest run --silent --reporter=default --reporter=json --outputFile.json=vitest-results.json
+      - name: Test failure summary
+        if: always()
+        run: |
+          node - <<'EOF'
+          const fs = require('fs');
+          const file = 'vitest-results.json';
+          const out = [];
+          if (!fs.existsSync(file)) {
+            out.push('No vitest-results.json was produced (the test run crashed before reporting).');
+          } else {
+            const r = JSON.parse(fs.readFileSync(file, 'utf8'));
+            const cwd = process.cwd() + '/';
+            out.push('## Unit test summary');
+            out.push(`Tests: ${r.numFailedTests} failed, ${r.numPassedTests} passed, ${r.numTotalTests} total`);
+            out.push(`Files: ${r.numFailedTestSuites} failed, ${r.numPassedTestSuites} passed, ${r.numTotalTestSuites} total`);
+            out.push('');
+            for (const f of r.testResults || []) {
+              const name = String(f.name).replace(cwd, '');
+              const failed = (f.assertionResults || []).filter((t) => t.status === 'failed');
+              for (const t of failed) {
+                const msg = String((t.failureMessages || [''])[0]).split('\n')[0].slice(0, 240);
+                out.push(`- ${name} > ${t.fullName}\n    ${msg}`);
+              }
+              if (f.status === 'failed' && failed.length === 0) {
+                out.push(`- ${name}: file failed to run\n    ${String(f.message || '').split('\n')[0].slice(0, 240)}`);
+              }
+            }
+          }
+          const text = out.join('\n');
+          console.log(text);
+          if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, text + '\n');
+          EOF
 
   lint:
     name: Lint (informational for now)
