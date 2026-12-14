@@ -1,0 +1,24 @@
+name: DB diagnose (read-only, temporary)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect production schema (no row data)
+        env:
+          DB_URL: ${{ secrets.PROD_DATABASE_URL }}
+        run: |
+          echo "=== oauth_accounts columns ==="
+          psql "$DB_URL" -c "SELECT column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema='public' AND table_name='oauth_accounts' ORDER BY ordinal_position;"
+
+          echo "=== all tables ==="
+          psql "$DB_URL" -c "SELECT table_name FROM information_schema.tables WHERE table_schema='public' ORDER BY 1;"
+
+          echo "=== _prisma_migrations present? ==="
+          psql "$DB_URL" -c "SELECT to_regclass('public._prisma_migrations') AS migrations_table;"
+
+          echo "=== migration history ==="
+          psql "$DB_URL" -c "SELECT migration_name, finished_at IS NOT NULL AS finished FROM _prisma_migrations ORDER BY started_at;" || echo "no _prisma_migrations table"
