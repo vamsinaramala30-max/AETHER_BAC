@@ -9,8 +9,11 @@ jobs:
     steps:
       - name: Inspect production schema (no row data)
         env:
-          DB_URL: ${{ secrets.PROD_DATABASE_URL }}
+          RAW_DB_URL: ${{ secrets.PROD_DATABASE_URL }}
         run: |
+          # psql does not understand Prisma-only options such as ?pgbouncer=true
+          DB_URL="${RAW_DB_URL%%\?*}?sslmode=require"
+
           echo "=== oauth_accounts columns ==="
           psql "$DB_URL" -c "SELECT column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema='public' AND table_name='oauth_accounts' ORDER BY ordinal_position;"
 
