@@ -1,0 +1,57 @@
+name: DB columns (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tables:
+        description: "Comma-separated table names"
+        required: true
+        default: "conversations,messages"
+
+jobs:
+  columns:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Show column types, required flags and defaults (no row data)
+        env:
+          RAW_DB_URL: ${{ secrets.PROD_DATABASE_URL }}
+          TABLES: ${{ inputs.tables }}
+        run: |
+          set +e
+          if [ -z "$RAW_DB_URL" ]; then echo "SECRET IS EMPTY"; exit 1; fi
+
+          url="${RAW_DB_URL%%\?*}"
+          rest="${url#*://}"
+          hostpart="${rest##*@}"
+          userinfo="${rest%@*}"
+          user="${userinfo%%:*}"
+          pass="${userinfo#*:}"
+          hostport="${hostpart%%/*}"
+          db="${hostpart#*/}"
+          host="${hostport%%:*}"
+          pass="$(printf '%b' "${pass//%/\\x}")"
+          echo "::add-mask::$pass"
+
+          export PGHOST="$host" PGPORT=5432 PGUSER="$user" PGPASSWORD="$pass" PGDATABASE="$db" PGSSLMODE=require
+
+          cat > /tmp/cols.sql <<'SQL'
+          SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY;
+          SELECT table_name, column_name, udt_name AS type, is_nullable AS nullable, column_default
+          FROM information_schema.columns
+          WHERE table_schema = 'public'
+            AND table_name = ANY (string_to_array(:'tables', ','))
+          ORDER BY table_name, ordinal_position;
+          SQL
+
+          psql -X -v tables="$TABLES" -f /tmp/cols.sql > report.txt 2>&1
+
+          {
+            echo "## Columns for: $TABLES"
+            echo '```'
+            cat report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          cat report.txt
+          exit 0
