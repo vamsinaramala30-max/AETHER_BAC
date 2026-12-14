@@ -153,18 +153,41 @@ jobs:
       - name: Apply all migrations to an empty database
         run: npx prisma migrate deploy
       - name: Compare migrated database with schema.prisma
-        # Red here means the migration files do not produce the schema the code expects.
-        # The SQL printed below is exactly the gap. Tries the newer flag names first.
+        # Exit code: 0 = identical, 2 = differences, 1 = error
         run: |
           set +e
-          npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema prisma/schema.prisma --script --exit-code
+          npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script --exit-code > drift.sql
           code=$?
           if [ "$code" -eq 1 ]; then
-            echo "Retrying with older flag names..."
-            npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script --exit-code
+            echo "Retrying with newer flag names..."
+            npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema prisma/schema.prisma --script --exit-code > drift.sql
             code=$?
           fi
+          echo "exit code: $code"
+          {
+            echo "## Migration files vs schema.prisma"
+            echo "Exit code: $code (0 identical, 2 differences, 1 error)"
+            echo
+            echo "Statement kinds:"
+            echo '```'
+            grep -E '^-- ' drift.sql | sort | uniq -c | sort -rn
+            echo '```'
+            echo
+            echo "Tables the migrations create but schema.prisma does not model:"
+            echo '```'
+            grep -E '^DROP TABLE' drift.sql
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          head -c 15000 drift.sql
           exit $code
+      - name: Upload drift SQL
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: migration-drift-sql
+          path: drift.sql
+          if-no-files-found: ignore
+          retention-days: 7
 
   dependency-audit:
     name: Dependency vulnerabilities (informational)
