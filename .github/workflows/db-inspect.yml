@@ -1,0 +1,141 @@
+name: DB inspect (read-only, counts only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Count rows in old vs new columns (no personal data printed)
+        env:
+          RAW_DB_URL: ${{ secrets.PROD_DATABASE_URL }}
+        run: |
+          set +e
+          if [ -z "$RAW_DB_URL" ]; then echo "SECRET IS EMPTY"; exit 1; fi
+
+          url="${RAW_DB_URL%%\?*}"
+          rest="${url#*://}"
+          hostpart="${rest##*@}"
+          userinfo="${rest%@*}"
+          user="${userinfo%%:*}"
+          pass="${userinfo#*:}"
+          hostport="${hostpart%%/*}"
+          db="${hostpart#*/}"
+          host="${hostport%%:*}"
+          pass="$(printf '%b' "${pass//%/\\x}")"
+          echo "::add-mask::$pass"
+
+          export PGHOST="$host" PGPORT=5432 PGUSER="$user" PGPASSWORD="$pass" PGDATABASE="$db" PGSSLMODE=require
+
+          cat > /tmp/check.sql <<'SQL'
+          SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY;
+
+          \echo '=== Timezone ==='
+          SHOW timezone;
+
+          \echo '=== Row counts ==='
+          SELECT 'users' AS tbl, count(*) FROM users
+          UNION ALL SELECT 'workspaces', count(*) FROM workspaces
+          UNION ALL SELECT 'workspace_members', count(*) FROM workspace_members
+          UNION ALL SELECT 'projects', count(*) FROM projects
+          UNION ALL SELECT 'tasks', count(*) FROM tasks
+          UNION ALL SELECT 'notes', count(*) FROM notes
+          UNION ALL SELECT 'files', count(*) FROM files
+          UNION ALL SELECT 'conversations', count(*) FROM conversations
+          UNION ALL SELECT 'messages', count(*) FROM messages
+          UNION ALL SELECT 'notifications', count(*) FROM notifications
+          UNION ALL SELECT 'sessions', count(*) FROM sessions
+          UNION ALL SELECT 'oauth_accounts', count(*) FROM oauth_accounts
+          UNION ALL SELECT 'refresh_tokens', count(*) FROM refresh_tokens
+          UNION ALL SELECT 'email_verifications', count(*) FROM email_verifications
+          UNION ALL SELECT 'password_resets', count(*) FROM password_resets;
+
+          \echo '=== Enum types in production ==='
+          SELECT t.typname FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+          WHERE t.typtype = 'e' AND n.nspname = 'public' ORDER BY 1;
+
+          \echo '=== messages.role column type ==='
+          SELECT column_name, data_type, udt_name FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'messages' AND column_name = 'role';
+
+          \echo '=== messages.role values (counts only) ==='
+          SELECT role::text AS role_value, count(*) FROM messages GROUP BY 1 ORDER BY 2 DESC LIMIT 10;
+
+          \echo '=== knowledge_base embedding column present? ==='
+          SELECT count(*) AS has_embedding_column FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'knowledge_base' AND column_name = 'embedding';
+
+          \echo '=== users: names in old columns but not in fullName ==='
+          SELECT count(*) AS rows_with_old_name_only FROM users
+          WHERE (first_name IS NOT NULL OR last_name IS NOT NULL) AND "fullName" IS NULL;
+
+          \echo '=== Old column vs new column (total / only_in_old / only_in_new / both_but_different) ==='
+          DO $$
+          DECLARE
+            p record;
+            has_o boolean;
+            has_n boolean;
+            total bigint;
+            only_old bigint;
+            only_new bigint;
+            differ bigint;
+          BEGIN
+            FOR p IN SELECT * FROM (VALUES
+              ('users','password_hash','passwordHash',true),
+              ('users','is_email_verified','isEmailVerified',true),
+              ('users','avatar_url','avatarUrl',true),
+              ('users','created_at','createdAt',false),
+              ('users','updated_at','updatedAt',false),
+              ('users','deleted_at','deletedAt',false),
+              ('workspaces','owner_id','ownerId',true),
+              ('workspaces','created_at','createdAt',false),
+              ('workspace_members','user_id','userId',true),
+              ('workspace_members','workspace_id','workspaceId',true),
+              ('workspace_members','created_at','createdAt',false),
+              ('notifications','user_id','userId',true),
+              ('notifications','is_read','isRead',true),
+              ('notifications','created_at','createdAt',false),
+              ('notifications','payload','metadata',false),
+              ('user_settings','user_id','userId',true),
+              ('user_settings','created_at','createdAt',false),
+              ('sessions','user_id','userId',true),
+              ('oauth_accounts','user_id','userId',true),
+              ('oauth_accounts','provider_account_id','providerAccountId',true)
+            ) AS t(tbl, oldcol, newcol, cmp) LOOP
+              SELECT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = p.tbl AND column_name = p.oldcol) INTO has_o;
+              SELECT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = p.tbl AND column_name = p.newcol) INTO has_n;
+              IF NOT has_o OR NOT has_n THEN
+                RAISE NOTICE '% : % -> % : column missing (old exists=%, new exists=%)', p.tbl, p.oldcol, p.newcol, has_o, has_n;
+                CONTINUE;
+              END IF;
+              EXECUTE format(
+                'SELECT count(*), count(*) FILTER (WHERE %1$I IS NOT NULL AND %2$I IS NULL), count(*) FILTER (WHERE %1$I IS NULL AND %2$I IS NOT NULL) FROM %3$I',
+                p.oldcol, p.newcol, p.tbl) INTO total, only_old, only_new;
+              differ := NULL;
+              IF p.cmp THEN
+                EXECUTE format(
+                  'SELECT count(*) FROM %3$I WHERE %1$I IS NOT NULL AND %2$I IS NOT NULL AND %1$I::text <> %2$I::text',
+                  p.oldcol, p.newcol, p.tbl) INTO differ;
+              END IF;
+              RAISE NOTICE '% : % -> % : total=% only_in_old=% only_in_new=% different=%',
+                p.tbl, p.oldcol, p.newcol, total, only_old, only_new, coalesce(differ::text, 'n/a');
+            END LOOP;
+          END $$;
+          SQL
+
+          psql -X -f /tmp/check.sql > report.txt 2>&1
+          sed -i -E 's/^psql:[^ ]+ NOTICE:  //' report.txt
+
+          {
+            echo "## Database inspection (read-only, counts only)"
+            echo '```'
+            cat report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          cat report.txt
+          exit 0
