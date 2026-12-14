@@ -1,0 +1,51 @@
+name: Code usage check (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  usage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find which code uses which tables and models
+        run: |
+          set +e
+          R=report.md
+          echo "## Unmodeled tables: files in src that mention them" > "$R"
+          echo '```' >> "$R"
+          for t in api_keys automation_workflows background_jobs categories chunks document_tags email_verifications embeddings integrations knowledge_documents mfa_settings password_resets project_members refresh_tokens tags uploaded_files webhooks workflow_executions workspace_invitations workspace_settings; do
+            files=$(grep -rlw "$t" src server.ts 2>/dev/null | grep -v '/tests/' | head -4 | tr '\n' ' ')
+            count=$(grep -rlw "$t" src server.ts 2>/dev/null | grep -v '/tests/' | wc -l)
+            echo "$t: $count file(s) $files" >> "$R"
+          done
+          echo '```' >> "$R"
+
+          echo >> "$R"
+          echo "## Prisma models the code actually calls (count of calls)" >> "$R"
+          echo '```' >> "$R"
+          grep -rhoE "prisma\.[a-zA-Z]+\.[a-zA-Z]+" src server.ts 2>/dev/null | awk -F. '{print $2}' | sort | uniq -c | sort -rn | head -60 >> "$R"
+          echo '```' >> "$R"
+
+          echo >> "$R"
+          echo "## Files that run raw SQL" >> "$R"
+          echo '```' >> "$R"
+          grep -rlE '\$queryRaw|\$executeRaw|queryRawUnsafe|executeRawUnsafe' src server.ts 2>/dev/null | grep -v '/tests/' >> "$R"
+          echo '```' >> "$R"
+
+          echo >> "$R"
+          echo "## Old snake_case column names still used in code (first 60 lines)" >> "$R"
+          echo '```' >> "$R"
+          grep -rnE "password_hash|is_email_verified|first_name|last_name|owner_id|avatar_url" src server.ts 2>/dev/null | grep -v '/tests/' | cut -c1-150 | head -60 >> "$R"
+          echo '```' >> "$R"
+
+          echo >> "$R"
+          echo "## knowledge_base.embedding used in code?" >> "$R"
+          echo '```' >> "$R"
+          grep -rn "knowledge_base\|knowledgeBase" src 2>/dev/null | grep -v '/tests/' | cut -c1-150 | head -15 >> "$R"
+          echo '```' >> "$R"
+
+          cat "$R" >> "$GITHUB_STEP_SUMMARY"
+          cat "$R"
