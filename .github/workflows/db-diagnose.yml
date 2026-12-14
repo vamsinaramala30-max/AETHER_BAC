@@ -11,17 +11,39 @@ jobs:
         env:
           RAW_DB_URL: ${{ secrets.PROD_DATABASE_URL }}
         run: |
-          # psql does not understand Prisma-only options such as ?pgbouncer=true
-          DB_URL="${RAW_DB_URL%%\?*}?sslmode=require"
+          set -u
+          if [ -z "$RAW_DB_URL" ]; then echo "SECRET IS EMPTY"; exit 1; fi
+
+          # Split the URL by hand: host is everything after the LAST "@"
+          url="${RAW_DB_URL%%\?*}"
+          rest="${url#*://}"
+          hostpart="${rest##*@}"
+          userinfo="${rest%@*}"
+          user="${userinfo%%:*}"
+          pass="${userinfo#*:}"
+          hostport="${hostpart%%/*}"
+          db="${hostpart#*/}"
+          host="${hostport%%:*}"
+          port="${hostport##*:}"
+          [ "$port" = "$host" ] && port=5432
+
+          # Decode %40 style escapes if the password was encoded
+          pass="$(printf '%b' "${pass//%/\\x}")"
+
+          echo "Parsed host: $host"
+          echo "Parsed port: $port"
+          echo "Parsed database: $db"
+
+          export PGHOST="$host" PGPORT="$port" PGUSER="$user" PGPASSWORD="$pass" PGDATABASE="$db" PGSSLMODE=require
 
           echo "=== oauth_accounts columns ==="
-          psql "$DB_URL" -c "SELECT column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema='public' AND table_name='oauth_accounts' ORDER BY ordinal_position;"
+          psql -c "SELECT column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema='public' AND table_name='oauth_accounts' ORDER BY ordinal_position;"
 
           echo "=== all tables ==="
-          psql "$DB_URL" -c "SELECT table_name FROM information_schema.tables WHERE table_schema='public' ORDER BY 1;"
+          psql -c "SELECT table_name FROM information_schema.tables WHERE table_schema='public' ORDER BY 1;"
 
           echo "=== _prisma_migrations present? ==="
-          psql "$DB_URL" -c "SELECT to_regclass('public._prisma_migrations') AS migrations_table;"
+          psql -c "SELECT to_regclass('public._prisma_migrations') AS migrations_table;"
 
           echo "=== migration history ==="
-          psql "$DB_URL" -c "SELECT migration_name, finished_at IS NOT NULL AS finished FROM _prisma_migrations ORDER BY started_at;" || echo "no _prisma_migrations table"
+          psql -c "SELECT migration_name, finished_at IS NOT NULL AS finished FROM _prisma_migrations ORDER BY started_at;" || echo "no _prisma_migrations table"
