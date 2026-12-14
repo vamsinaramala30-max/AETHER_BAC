@@ -26,7 +26,6 @@ env:
   GOOGLE_CLIENT_ID: ci-only-fake-google-client-id
   GOOGLE_CLIENT_SECRET: ci-only-fake-google-client-secret
 
-
 jobs:
   verify:
     name: Typecheck, build and unit tests
@@ -52,7 +51,7 @@ jobs:
           node-version: 22
           cache: npm
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci
       - name: Generate Prisma client
         run: npx prisma generate
       - name: Typecheck
@@ -111,7 +110,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm install --no-audit --no-fund
+      - run: npm ci
       - run: npx prisma generate
       - run: npm run lint
 
@@ -139,5 +138,5 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm install --no-audit --no-fund
+      - run: npm ci
       - run: npx prisma migrate deploy
