@@ -38,6 +38,9 @@ import '../../modules/ai/tools/productivity-tools.js';
 import '../../modules/ai/tools/workspace-tools.js';
 import '../../modules/ai/tools/knowledge-tools.js';
 
+
+const live = process.env.AETHER_MODEL_LIVE === '1';
+
 describe('AETHER Phase 13 — Agent Intelligence Layer', () => {
   let orchestrator: AIOrchestrator;
   let memoryEngine: MemoryEngine;
@@ -137,7 +140,7 @@ describe('AETHER Phase 13 — Agent Intelligence Layer', () => {
   });
 
   // ─── TEST 3: Context Retention ────────────────────────────────────────────
-  it('TEST 3: Context retention accurately recalls information across conversation turns', async () => {
+    it.skipIf(!live)('TEST 3: Context retention accurately recalls information across conversation turns', async () => {
     const convId = 'conv_p13_context_retention';
 
     // Turn 1: Introduce information
@@ -155,7 +158,7 @@ describe('AETHER Phase 13 — Agent Intelligence Layer', () => {
   });
 
   // ─── TEST 4: Knowledge Retrieval ──────────────────────────────────────────
-  it('TEST 4: Knowledge retrieval retrieves and grounds answer with evidence citation', async () => {
+    it.skipIf(!live)('TEST 4: Knowledge retrieval retrieves and grounds answer with evidence citation', async () => {
     // Seed RAG knowledge
     await ragEngine.ingest({
       id: 'doc_p13_arch',
@@ -268,7 +271,7 @@ describe('AETHER Phase 13 — Agent Intelligence Layer', () => {
   });
 
   // ─── MULTI-TURN: Multi-Turn Planning Context ──────────────────────────────
-  it('MULTI-TURN: Multi-turn planning incorporates progressive constraints across 5 turns', async () => {
+    it.skipIf(!live)('MULTI-TURN: Multi-turn planning incorporates progressive constraints across 5 turns', async () => {
     const convId = 'conv_p13_multiturn_planning';
 
     await orchestrator.process(createRequest('I have three projects: A, B, and C.', convId));
