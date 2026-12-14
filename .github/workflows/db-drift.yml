@@ -1,0 +1,85 @@
+name: DB drift check (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Compare production with schema.prisma (prints SQL, applies nothing)
+        env:
+          RAW_DB_URL: ${{ secrets.PROD_DATABASE_URL }}
+        run: |
+          set +e
+          if [ -z "$RAW_DB_URL" ]; then echo "SECRET IS EMPTY"; exit 1; fi
+
+          url="${RAW_DB_URL%%\?*}"
+          rest="${url#*://}"
+          hostpart="${rest##*@}"
+          userinfo="${rest%@*}"
+          user="${userinfo%%:*}"
+          pass="${userinfo#*:}"
+          hostport="${hostpart%%/*}"
+          db="${hostpart#*/}"
+          host="${hostport%%:*}"
+          pass="$(printf '%b' "${pass//%/\\x}")"
+
+          enc="$(node -e 'process.stdout.write(encodeURIComponent(process.argv[1]))' "$pass")"
+          echo "::add-mask::$pass"
+          echo "::add-mask::$enc"
+
+          export DATABASE_URL="postgresql://${user}:${enc}@${host}:5432/${db}?sslmode=require"
+          export DIRECT_URL="$DATABASE_URL"
+
+          # Exit codes: 0 identical, 2 differences, 1 error
+          npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script --exit-code > drift-prod.sql
+          code=$?
+          if [ "$code" -eq 1 ]; then
+            echo "Retrying with newer flag names..."
+            npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema prisma/schema.prisma --script --exit-code > drift-prod.sql
+            code=$?
+          fi
+          echo "exit code: $code"
+
+          {
+            echo "## Production vs schema.prisma (READ ONLY - never apply this SQL)"
+            echo "Exit code: $code (0 identical, 2 differences, 1 error)"
+            echo
+            echo "Statement kinds:"
+            echo '```'
+            grep -E '^-- ' drift-prod.sql | sort | uniq -c | sort -rn
+            echo '```'
+            echo
+            echo "Tables in production that schema.prisma does not model:"
+            echo '```'
+            grep -E '^DROP TABLE' drift-prod.sql
+            echo '```'
+            echo
+            echo "Column and type changes (first 80):"
+            echo '```'
+            grep -E '^ALTER TABLE' drift-prod.sql | grep -vE 'FOREIGN KEY|DROP CONSTRAINT' | head -80
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          head -c 15000 drift-prod.sql
+          exit 0
+
+      - name: Upload drift SQL
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-drift-sql
+          path: drift-prod.sql
+          if-no-files-found: ignore
+          retention-days: 3
