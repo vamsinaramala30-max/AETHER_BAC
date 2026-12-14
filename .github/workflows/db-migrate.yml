@@ -1,0 +1,65 @@
+name: DB migrate (one-time, manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "false = only show status. true = APPLY pending migrations."
+        required: true
+        default: "false"
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Prisma migrate
+        env:
+          RAW_DB_URL: ${{ secrets.PROD_DATABASE_URL }}
+          APPLY: ${{ inputs.apply }}
+        run: |
+          set -eu
+          if [ -z "$RAW_DB_URL" ]; then echo "SECRET IS EMPTY"; exit 1; fi
+
+          url="${RAW_DB_URL%%\?*}"
+          rest="${url#*://}"
+          hostpart="${rest##*@}"
+          userinfo="${rest%@*}"
+          user="${userinfo%%:*}"
+          pass="${userinfo#*:}"
+          hostport="${hostpart%%/*}"
+          db="${hostpart#*/}"
+          host="${hostport%%:*}"
+          pass="$(printf '%b' "${pass//%/\\x}")"
+
+          enc="$(node -e 'process.stdout.write(encodeURIComponent(process.argv[1]))' "$pass")"
+          echo "::add-mask::$pass"
+          echo "::add-mask::$enc"
+
+          export DATABASE_URL="postgresql://${user}:${enc}@${host}:5432/${db}?sslmode=require"
+          export DIRECT_URL="$DATABASE_URL"
+
+          echo "=== migration status (before) ==="
+          npx prisma migrate status || true
+
+          if [ "$APPLY" = "true" ]; then
+            echo "=== applying pending migrations ==="
+            npx prisma migrate deploy
+
+            export PGHOST="$host" PGPORT=5432 PGUSER="$user" PGPASSWORD="$pass" PGDATABASE="$db" PGSSLMODE=require
+
+            echo "=== chat columns after the change ==="
+            psql -c "SELECT table_name, column_name, udt_name AS type, is_nullable AS nullable FROM information_schema.columns WHERE table_schema='public' AND ((table_name='conversations' AND column_name='project_id') OR (table_name='messages' AND column_name='role'));"
+
+            echo "=== migration history ==="
+            psql -c "SELECT migration_name, finished_at IS NOT NULL AS finished FROM _prisma_migrations ORDER BY started_at;"
+          fi
