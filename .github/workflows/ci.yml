@@ -177,6 +177,11 @@ jobs:
             echo '```'
             grep -E '^DROP TABLE' drift.sql
             echo '```'
+            echo
+            echo "Risky statements (columns dropped, added or made required):"
+            echo '```'
+            awk '/^ALTER TABLE/{t=$3} /DROP COLUMN|ADD COLUMN|SET NOT NULL/{print t " -> " $0}' drift.sql | head -100
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           head -c 15000 drift.sql
           exit $code
