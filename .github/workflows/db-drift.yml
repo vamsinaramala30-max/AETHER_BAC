@@ -66,9 +66,14 @@ jobs:
             grep -E '^DROP TABLE' drift-prod.sql
             echo '```'
             echo
-            echo "Column and type changes (first 80):"
+            echo "Risky statements (columns dropped, added or made required):"
             echo '```'
-            grep -E '^ALTER TABLE' drift-prod.sql | grep -vE 'FOREIGN KEY|DROP CONSTRAINT' | head -80
+            awk '/^ALTER TABLE/{t=$3} /DROP COLUMN|ADD COLUMN|SET NOT NULL/{print t " -> " $0}' drift-prod.sql | head -100
+            echo '```'
+            echo
+            echo "Enum and index changes:"
+            echo '```'
+            grep -E '^(CREATE TYPE|DROP TYPE|DROP INDEX|CREATE (UNIQUE )?INDEX)' drift-prod.sql | head -80
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
