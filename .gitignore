@@ -45,4 +45,8 @@ tools/
 
 # File uploads (runtime artifacts)
 uploads/*
-!uploads/.gitkeep
+!uploads/.gitkeep
+backups/
+test_report*.json
+tsc_output*.txt
+eslint_output.txt
