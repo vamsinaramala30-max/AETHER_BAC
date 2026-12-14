@@ -23,6 +23,8 @@ env:
   SESSION_SECRET: ci-only-session-secret-0123456789abcdef0123456789
   CORS_ORIGIN: https://aether-fro-lime.vercel.app
   VAPID_PUBLIC_KEY: ci-only-fake-vapid-public-key-0123456789
+  GOOGLE_CLIENT_ID: ci-only-fake-google-client-id
+  GOOGLE_CLIENT_SECRET: ci-only-fake-google-client-secret
 
 
 jobs:
