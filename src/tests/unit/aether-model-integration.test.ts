@@ -190,7 +190,7 @@ describe('AETHER_MODEL Native Integration & BLOCKED_BY_WEIGHTS Verification', ()
     expect(result.fallbackReason).toContain('aether failed');
   });
 
-  it('live health check against running AETHER_MODEL server on port 5002', async () => {
+    it.skipIf(!live)('live health check against running AETHER_MODEL server on port 5002', async () => {
     const liveProvider = new AetherModelProvider('http://localhost:5002', 5000);
     const status = await liveProvider.healthCheck();
     expect(status.name).toBe('aether');
