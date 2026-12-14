@@ -1,0 +1,48 @@
+name: Audit fix (one-time, manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Apply non-breaking fixes (no --force)
+        run: npm audit fix
+
+      - name: Show what changed
+        run: |
+          git status --short
+          git diff --stat
+
+      - name: Remaining vulnerabilities (informational)
+        run: npm audit --omit=dev || true
+
+      - name: Push fixes to a new branch
+        run: |
+          if git diff --quiet -- package.json package-lock.json; then
+            echo "Nothing to commit."
+            exit 0
+          fi
+          BRANCH="chore/audit-fix-${{ github.run_number }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add package.json package-lock.json
+          git commit -m "chore(deps): apply non-breaking npm audit fixes"
+          git push origin "$BRANCH"
+          echo "Pushed branch: $BRANCH" >> "$GITHUB_STEP_SUMMARY"
