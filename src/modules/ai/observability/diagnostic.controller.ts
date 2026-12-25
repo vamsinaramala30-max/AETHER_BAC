@@ -81,7 +81,13 @@ export class DiagnosticController {
         return;
       }
 
-      if (execution.userId !== userId && role !== 'admin') {
+      const normalizedRole = typeof role === 'string' ? role.toUpperCase() : '';
+      const isAdmin =
+        normalizedRole === 'ADMIN' ||
+        normalizedRole === 'SUPERADMIN' ||
+        normalizedRole === 'SUPER_ADMIN';
+
+      if (execution.userId !== userId && !isAdmin) {
         res.status(403).json({
           success: false,
           error: { code: 'TENANT_ISOLATION_ERROR', message: 'Unauthorized: Cross-tenant trace access denied' },

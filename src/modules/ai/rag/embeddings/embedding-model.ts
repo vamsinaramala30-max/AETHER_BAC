@@ -120,11 +120,30 @@ export class LlamaCppEmbeddingModel implements IEmbeddingModel {
   private readonly serverUrl: string;
   private readonly dimensions: number;
   private readonly timeoutMs: number;
+  private readonly apiKey?: string;
 
-  constructor(serverUrl: string, dimensions: number, timeoutMs = 30_000) {
+  constructor(
+    serverUrl: string,
+    dimensions: number,
+    timeoutMs = 30_000,
+    apiKey = process.env['AETHER_MODEL_API_KEY'],
+  ) {
     this.serverUrl = serverUrl.replace(/\/$/, '');
     this.dimensions = dimensions;
     this.timeoutMs = timeoutMs;
+    this.apiKey = apiKey?.trim() || undefined;
+  }
+
+  private getHeaders(includeJsonContentType = true): Record<string, string> {
+    const headers: Record<string, string> = {};
+    if (includeJsonContentType) {
+      headers['Content-Type'] = 'application/json';
+    }
+    if (this.apiKey) {
+      headers['X-Aether-Model-Key'] = this.apiKey;
+      headers['Authorization'] = `Bearer ${this.apiKey}`;
+    }
+    return headers;
   }
 
   public async embed(text: string): Promise<Result<readonly number[]>> {
@@ -134,7 +153,7 @@ export class LlamaCppEmbeddingModel implements IEmbeddingModel {
     try {
       const res = await fetch(`${this.serverUrl}/embedding`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getHeaders(true),
         body: JSON.stringify({ content: text }),
         signal: controller.signal,
       });
@@ -181,6 +200,7 @@ export class LlamaCppEmbeddingModel implements IEmbeddingModel {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 5_000);
       const res = await fetch(`${this.serverUrl}/health`, {
+        headers: this.getHeaders(false),
         signal: controller.signal,
       });
       clearTimeout(timer);
@@ -196,12 +216,13 @@ export class LlamaCppEmbeddingModel implements IEmbeddingModel {
 export function createEmbeddingModel(
   config: EmbeddingConfig,
   runtimeBaseUrl: string,
+  apiKey?: string,
 ): IEmbeddingModel | null {
   switch (config.provider) {
     case 'ollama':
       return new OllamaEmbeddingModel(runtimeBaseUrl, config.modelId, config.dimensions);
     case 'llamacpp':
-      return new LlamaCppEmbeddingModel(runtimeBaseUrl, config.dimensions);
+      return new LlamaCppEmbeddingModel(runtimeBaseUrl, config.dimensions, 30_000, apiKey);
     case 'none':
       return null;
     default: {

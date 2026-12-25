@@ -313,7 +313,8 @@ export class UploadService {
     const fileNameOnDisk = `${Date.now()}_${crypto.randomBytes(8).toString('hex')}${safeExt}`;
     const storagePath = path.resolve(UPLOAD_DIR, fileNameOnDisk);
 
-    if (!storagePath.startsWith(path.resolve(UPLOAD_DIR))) {
+    const uploadRoot = path.resolve(UPLOAD_DIR);
+    if (!storagePath.startsWith(uploadRoot.endsWith(path.sep) ? uploadRoot : `${uploadRoot}${path.sep}`)) {
       throw new AppError('Invalid file storage path', 400, 'INVALID_PATH');
     }
 

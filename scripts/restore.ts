@@ -274,10 +274,16 @@ export const verifyAndReconcileRestore = async (
 
   console.log(`[AETHER Restore] Initializing recovery verification for directory: ${backupDir}`);
 
-  // Safety gate: never restore against production without confirmation
+  // Safety gate: never restore against production without confirmation AND explicit target URL
   if (!isDryRun && !isConfirmedNonProd) {
     throw new Error(
       'RESTORE_ABORTED: Refusing to execute live restoration without explicit --confirm-non-production flag. Production safety policy enforced.',
+    );
+  }
+
+  if (!isDryRun && (!options.targetDatabaseUrl || !options.targetDatabaseUrl.trim())) {
+    throw new Error(
+      'RESTORE_ABORTED: targetDatabaseUrl is required for live restoration. Refusing to run without an explicit disposable target.',
     );
   }
 

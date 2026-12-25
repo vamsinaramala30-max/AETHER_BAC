@@ -129,7 +129,11 @@ export class RAGEngine implements IRAGEngine, IRAGProvider {
            'http://localhost:5002');
 
     const embeddingModel = runtimeBaseUrl
-      ? createEmbeddingModel(config.embedding, runtimeBaseUrl)
+      ? createEmbeddingModel(
+          config.embedding,
+          runtimeBaseUrl,
+          process.env['AETHER_MODEL_API_KEY'],
+        )
       : null;
 
     this.embeddingEngine = embeddingModel

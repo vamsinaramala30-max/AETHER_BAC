@@ -451,37 +451,66 @@ const validateProductionSecurity = (config: EnvConfig): void => {
   }
 
   /**
-   * Validate the production AI model endpoint.
+   * Canonical AI model URL resolution & production validation.
    *
-   * A local model endpoint is allowed only when explicitly
-   * enabled for an authorized deployment.
+   * Runtime and health checks prefer AETHER_MODEL_BASE_URL over AETHER_MODEL_URL.
+   * - Setting ONLY AETHER_MODEL_BASE_URL or ONLY AETHER_MODEL_URL is valid.
+   * - Setting BOTH to different URLs fails fast to prevent split-brain routing.
+   * - Localhost endpoints are rejected in production unless ALLOW_LOCAL_MODEL_IN_PROD=true.
    */
-  let modelUrl: URL;
+  const explicitBaseUrl = process.env.AETHER_MODEL_BASE_URL?.trim();
+  const explicitModelUrl = process.env.AETHER_MODEL_URL?.trim();
 
-  try {
-    modelUrl = new URL(config.AETHER_MODEL_URL);
-  } catch {
+  if (
+    explicitBaseUrl &&
+    explicitModelUrl &&
+    explicitBaseUrl.replace(/\/+$/, '') !== explicitModelUrl.replace(/\/+$/, '')
+  ) {
     throw new Error(
-      'AETHER_MODEL_URL must be a valid URL.',
+      'Conflicting model endpoints: AETHER_MODEL_BASE_URL and AETHER_MODEL_URL must match when both are set.',
     );
   }
 
-  const hostname = modelUrl.hostname.toLowerCase();
+  const canonicalRawUrl = explicitBaseUrl || explicitModelUrl || config.AETHER_MODEL_BASE_URL;
+  const canonicalSource = explicitBaseUrl
+    ? 'AETHER_MODEL_BASE_URL'
+    : explicitModelUrl
+      ? 'AETHER_MODEL_URL'
+      : 'AETHER_MODEL_BASE_URL/AETHER_MODEL_URL (default)';
 
+  let modelUrl: URL;
+  try {
+    modelUrl = new URL(canonicalRawUrl);
+  } catch {
+    throw new Error(`${canonicalSource} must be a valid URL.`);
+  }
+
+  const hostname = modelUrl.hostname.toLowerCase();
   const isLocalhostModel =
     hostname === 'localhost' ||
     hostname === '127.0.0.1' ||
     hostname === '::1' ||
     modelUrl.port === '5002';
 
-  if (
-    isLocalhostModel &&
-    !config.ALLOW_LOCAL_MODEL_IN_PROD
-  ) {
+  if (isLocalhostModel && !config.ALLOW_LOCAL_MODEL_IN_PROD) {
     throw new Error(
-      'AETHER_MODEL_URL points to a local model endpoint in production. Configure a production endpoint or explicitly enable ALLOW_LOCAL_MODEL_IN_PROD for an authorized on-premises deployment.',
+      `${canonicalSource} points to a local model endpoint in production. Configure a production endpoint or explicitly enable ALLOW_LOCAL_MODEL_IN_PROD for an authorized on-premises deployment.`,
     );
   }
+};
+
+/**
+ * Resolve canonical model URL consistently across parsed config.
+ */
+const normalizeCanonicalModelUrl = (config: EnvConfig): EnvConfig => {
+  const explicitBaseUrl = process.env.AETHER_MODEL_BASE_URL?.trim();
+  const explicitModelUrl = process.env.AETHER_MODEL_URL?.trim();
+  const canonical = (explicitBaseUrl || explicitModelUrl || config.AETHER_MODEL_BASE_URL).replace(/\/+$/, '');
+  return {
+    ...config,
+    AETHER_MODEL_BASE_URL: canonical,
+    AETHER_MODEL_URL: canonical,
+  };
 };
 
 /**
@@ -530,7 +559,7 @@ const parseEnv = (): EnvConfig => {
 
   validateProductionSecurity(result.data);
 
-  return result.data;
+  return normalizeCanonicalModelUrl(result.data);
 };
 
 /**
