@@ -390,6 +390,12 @@ describe('Unified File Preview & Project File Isolation Test Suite', () => {
         ownerId: userA,
       } as any);
 
+      vi.spyOn(db.workspaceMember, 'findFirst').mockResolvedValue({
+        id: 'member-1',
+        workspaceId: workspaceA,
+        userId: userA,
+      } as any);
+
       const result = await uploadService.getFileById(fileId1, userA, projectA);
       expect(result).not.toBeNull();
       expect(result?.id).toBe(fileId1);
