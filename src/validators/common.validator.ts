@@ -10,14 +10,14 @@ export const paginationQuerySchema = z.object({
   query: z.object({
     page: z
       .string()
-      .regex(/^\d+$/)
-      .transform((v) => parseInt(v, 10))
-      .default('1'),
+      .default('1')
+      .pipe(z.string().regex(/^\d+$/))
+      .transform((v) => parseInt(v, 10)),
     limit: z
       .string()
-      .regex(/^\d+$/)
-      .transform((v) => parseInt(v, 10))
-      .default('20'),
+      .default('20')
+      .pipe(z.string().regex(/^\d+$/))
+      .transform((v) => parseInt(v, 10)),
     search: z.string().optional(),
     sortBy: z.string().optional(),
     sortOrder: z.enum(['asc', 'desc']).default('desc'),

@@ -124,6 +124,7 @@ export class RAGEngine implements IRAGEngine, IRAGProvider {
           : (config.runtime as { serverUrl: string }).serverUrl
         : (process.env['AETHER_EMBEDDING_BASE_URL'] ||
            process.env['AETHER_MODEL_BASE_URL'] ||
+           process.env['AETHER_MODEL_URL'] ||
            process.env['LOCAL_LLM_BASE_URL'] ||
            config.providers?.localLlmBaseUrl ||
            'http://localhost:5002');

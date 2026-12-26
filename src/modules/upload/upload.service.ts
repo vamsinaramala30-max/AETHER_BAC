@@ -330,6 +330,7 @@ export class UploadService {
     }
 
     // Persist via StorageService driver when configured (e.g. Supabase persistent cloud storage)
+    let persistedStoragePath = fileNameOnDisk;
     try {
       if (env.STORAGE_DRIVER === 'supabase') {
         const buffer =
@@ -337,11 +338,12 @@ export class UploadService {
           (file.path && fs.existsSync(file.path) ? fs.readFileSync(file.path) : null);
         if (buffer) {
           const cloudKey = `${userId}/${cleanWorkspaceId || 'global'}/${fileNameOnDisk}`;
-          await this.storageService.upload(
+          const uploaded = await this.storageService.upload(
             buffer,
             cloudKey,
             detected.mimeType,
           );
+          persistedStoragePath = uploaded?.path || cloudKey;
         }
       }
     } catch (cloudErr) {
@@ -354,7 +356,7 @@ export class UploadService {
           filename: uniqueFilename,
           mimeType: detected.mimeType,
           size: file.size,
-          storagePath: fileNameOnDisk,
+          storagePath: persistedStoragePath,
           status: FileStatus.READY,
           userId,
           workspaceId: cleanWorkspaceId,

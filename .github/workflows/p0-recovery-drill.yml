@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres_drill:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg17
         env:
           POSTGRES_PASSWORD: drill_only_throwaway
           POSTGRES_DB: aether_drill
@@ -48,14 +48,32 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Install PostgreSQL 16 client tools
+      - name: Install PostgreSQL 17 client tools
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends postgresql-client-16 || sudo apt-get install -y --no-install-recommends postgresql-client
-          pg_dump --version
-          pg_restore --version
-          psql --version
+          if ! sudo apt-get install -y --no-install-recommends postgresql-client-17; then
+            echo "postgresql-client-17 not in default apt repo; configuring official PGDG repository..."
+            sudo apt-get install -y --no-install-recommends curl ca-certificates gnupg
+            sudo install -d /usr/share/postgresql-common/pgdg
+            sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+            CODENAME="$(. /etc/os-release && echo "${VERSION_CODENAME}")"
+            echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends postgresql-client-17
+          fi
+          # Ensure PG17 binaries take precedence if multiple client versions are installed
+          export PATH="/usr/lib/postgresql/17/bin:${PATH}"
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+          DUMP_VER="$(pg_dump --version)"
+          RESTORE_VER="$(pg_restore --version)"
+          PSQL_VER="$(psql --version)"
+          echo "$DUMP_VER"
+          echo "$RESTORE_VER"
+          echo "$PSQL_VER"
+          echo "$DUMP_VER" | grep -Eq ' 17(\.|$| )' || { echo "ERROR: pg_dump major version must be 17, got: $DUMP_VER"; exit 1; }
+          echo "$RESTORE_VER" | grep -Eq ' 17(\.|$| )' || { echo "ERROR: pg_restore major version must be 17, got: $RESTORE_VER"; exit 1; }
+          echo "$PSQL_VER" | grep -Eq ' 17(\.|$| )' || { echo "ERROR: psql major version must be 17, got: $PSQL_VER"; exit 1; }
 
       - name: Install dependencies (ignore lifecycle scripts)
         run: npm ci --ignore-scripts
