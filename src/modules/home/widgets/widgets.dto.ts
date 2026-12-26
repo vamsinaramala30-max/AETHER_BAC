@@ -9,7 +9,7 @@ export const UpdateWidgetConfigSchema = z.object({
       enabled: z.boolean(),
       order: z.number(),
     }),
-  ),
+  ).max(100),
 });
 
 export type UpdateWidgetConfigDto = z.infer<typeof UpdateWidgetConfigSchema>;

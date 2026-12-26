@@ -313,7 +313,8 @@ export class UploadService {
     const fileNameOnDisk = `${Date.now()}_${crypto.randomBytes(8).toString('hex')}${safeExt}`;
     const storagePath = path.resolve(UPLOAD_DIR, fileNameOnDisk);
 
-    if (!storagePath.startsWith(path.resolve(UPLOAD_DIR))) {
+    const uploadRoot = path.resolve(UPLOAD_DIR);
+    if (!storagePath.startsWith(uploadRoot.endsWith(path.sep) ? uploadRoot : `${uploadRoot}${path.sep}`)) {
       throw new AppError('Invalid file storage path', 400, 'INVALID_PATH');
     }
 
@@ -329,6 +330,7 @@ export class UploadService {
     }
 
     // Persist via StorageService driver when configured (e.g. Supabase persistent cloud storage)
+    let persistedStoragePath = fileNameOnDisk;
     try {
       if (env.STORAGE_DRIVER === 'supabase') {
         const buffer =
@@ -336,11 +338,12 @@ export class UploadService {
           (file.path && fs.existsSync(file.path) ? fs.readFileSync(file.path) : null);
         if (buffer) {
           const cloudKey = `${userId}/${cleanWorkspaceId || 'global'}/${fileNameOnDisk}`;
-          await this.storageService.upload(
+          const uploaded = await this.storageService.upload(
             buffer,
             cloudKey,
             detected.mimeType,
           );
+          persistedStoragePath = uploaded?.path || cloudKey;
         }
       }
     } catch (cloudErr) {
@@ -353,7 +356,7 @@ export class UploadService {
           filename: uniqueFilename,
           mimeType: detected.mimeType,
           size: file.size,
-          storagePath: fileNameOnDisk,
+          storagePath: persistedStoragePath,
           status: FileStatus.READY,
           userId,
           workspaceId: cleanWorkspaceId,

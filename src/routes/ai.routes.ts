@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { AiModule } from '../modules/ai/ai.module';
 import { authenticate, optionalAuthenticate } from '../middleware/auth.middleware';
+import { requireAdmin } from '../middleware/admin.middleware';
 import { validate } from '../middleware/validation.middleware';
 import { aiRateLimiter } from '../middleware/rateLimit.middleware';
 import { chatSchema, generatePromptSchema } from '../validators/ai.validator';
@@ -18,7 +19,7 @@ const router = Router();
 
 // Public / Health Endpoints (Optional Auth)
 router.get('/health', optionalAuthenticate, (req, res, next) => aiController.getHealth(req, res, next));
-router.get('/internal/health', optionalAuthenticate, (req, res, next) =>
+router.get('/internal/health', authenticate, requireAdmin, (req, res, next) =>
   diagnosticController.getHealth(req, res, next),
 );
 router.get('/providers/status', optionalAuthenticate, (req, res, next) =>
@@ -35,7 +36,7 @@ router.get('/models/:id', optionalAuthenticate, (req, res, next) =>
 router.use(authenticate);
 
 // Production Diagnostics & Distributed Tracing (Prompt 9)
-router.get('/internal/metrics', (req, res, next) => diagnosticController.getMetrics(req, res, next));
+router.get('/internal/metrics', requireAdmin, (req, res, next) => diagnosticController.getMetrics(req, res, next));
 router.get('/internal/executions/:id/trace', (req, res, next) =>
   diagnosticController.getExecutionTrace(req, res, next),
 );

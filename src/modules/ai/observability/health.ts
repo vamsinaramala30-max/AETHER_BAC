@@ -146,7 +146,13 @@ export class HealthChecker {
       clearTimeout(timeout);
 
       if (!response || !response.ok) {
-        return { status: 'DOWN', message: `AETHER_MODEL server unreachable at ${baseUrl}` };
+        return {
+          status: 'DOWN',
+          message:
+            process.env['NODE_ENV'] === 'production'
+              ? 'AETHER_MODEL server unreachable'
+              : `AETHER_MODEL server unreachable at ${baseUrl}`,
+        };
       }
 
       const data = (await response.json().catch(() => null)) as { status?: string; state?: string; ok?: boolean; model_loaded?: boolean } | null;

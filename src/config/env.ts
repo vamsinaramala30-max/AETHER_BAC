@@ -28,12 +28,13 @@ const envSchema = z.object({
 
   PORT: z
     .string()
+    .default('5001')
     .transform((value, context) => {
       const parsed = Number(value);
 
       if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 65535) {
         context.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: 'PORT must be an integer between 1 and 65535',
         });
 
@@ -41,8 +42,7 @@ const envSchema = z.object({
       }
 
       return parsed;
-    })
-    .default('5001'),
+    }),
 
   API_PREFIX: z.string().default('/api/v1'),
 
@@ -65,12 +65,13 @@ const envSchema = z.object({
 
   REDIS_PORT: z
     .string()
+    .default('6379')
     .transform((value, context) => {
       const parsed = Number(value);
 
       if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 65535) {
         context.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: 'REDIS_PORT must be between 1 and 65535',
         });
 
@@ -78,19 +79,19 @@ const envSchema = z.object({
       }
 
       return parsed;
-    })
-    .default('6379'),
+    }),
 
   REDIS_PASSWORD: z.string().optional(),
 
   REDIS_DB: z
     .string()
+    .default('0')
     .transform((value, context) => {
       const parsed = Number(value);
 
       if (!Number.isSafeInteger(parsed) || parsed < 0) {
         context.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: 'REDIS_DB must be a non-negative integer',
         });
 
@@ -98,8 +99,7 @@ const envSchema = z.object({
       }
 
       return parsed;
-    })
-    .default('0'),
+    }),
 
   REDIS_URL: z.string().optional(),
 
@@ -121,12 +121,13 @@ const envSchema = z.object({
 
   BCRYPT_SALT_ROUNDS: z
     .string()
+    .default('12')
     .transform((value, context) => {
       const parsed = Number(value);
 
       if (!Number.isSafeInteger(parsed) || parsed < 10 || parsed > 31) {
         context.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: 'BCRYPT_SALT_ROUNDS must be an integer between 10 and 31',
         });
 
@@ -134,8 +135,7 @@ const envSchema = z.object({
       }
 
       return parsed;
-    })
-    .default('12'),
+    }),
 
   SESSION_SECRET: z
     .string()
@@ -197,12 +197,13 @@ const envSchema = z.object({
 
   AETHER_MODEL_TIMEOUT_MS: z
     .string()
+    .default('60000')
     .transform((value, context) => {
       const parsed = Number(value);
 
       if (!Number.isSafeInteger(parsed) || parsed < 1) {
         context.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: 'AETHER_MODEL_TIMEOUT_MS must be a positive integer',
         });
 
@@ -210,8 +211,7 @@ const envSchema = z.object({
       }
 
       return parsed;
-    })
-    .default('60000'),
+    }),
 
   GEMINI_API_KEY: z.string().optional(),
 
@@ -224,12 +224,13 @@ const envSchema = z.object({
 
   UPLOAD_MAX_SIZE_MB: z
     .string()
+    .default('25')
     .transform((value, context) => {
       const parsed = Number(value);
 
       if (!Number.isSafeInteger(parsed) || parsed < 1) {
         context.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: 'UPLOAD_MAX_SIZE_MB must be a positive integer',
         });
 
@@ -237,8 +238,7 @@ const envSchema = z.object({
       }
 
       return parsed;
-    })
-    .default('25'),
+    }),
 
   // CORS and security
   CORS_ORIGIN: z.string().default('*'),
@@ -247,12 +247,13 @@ const envSchema = z.object({
 
   RATE_LIMIT_WINDOW_MS: z
     .string()
+    .default('900000')
     .transform((value, context) => {
       const parsed = Number(value);
 
       if (!Number.isSafeInteger(parsed) || parsed < 1) {
         context.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: 'RATE_LIMIT_WINDOW_MS must be a positive integer',
         });
 
@@ -260,17 +261,17 @@ const envSchema = z.object({
       }
 
       return parsed;
-    })
-    .default('900000'),
+    }),
 
   RATE_LIMIT_MAX_REQUESTS: z
     .string()
+    .default('300')
     .transform((value, context) => {
       const parsed = Number(value);
 
       if (!Number.isSafeInteger(parsed) || parsed < 1) {
         context.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: 'RATE_LIMIT_MAX_REQUESTS must be a positive integer',
         });
 
@@ -278,8 +279,7 @@ const envSchema = z.object({
       }
 
       return parsed;
-    })
-    .default('300'),
+    }),
 
   // Logging
   LOG_LEVEL: z
@@ -297,16 +297,17 @@ const envSchema = z.object({
   // Observability and telemetry
   PROMPTS_LOGGED: z
     .string()
-    .transform((value) => value === 'true')
-    .default('false'),
+    .default('false')
+    .transform((value) => value === 'true'),
 
   OUTPUTS_LOGGED: z
     .string()
-    .transform((value) => value === 'true')
-    .default('false'),
+    .default('false')
+    .transform((value) => value === 'true'),
 
   TRACE_SAMPLE_RATE: z
     .string()
+    .default('1.0')
     .transform((value, context) => {
       const parsed = Number(value);
 
@@ -316,7 +317,7 @@ const envSchema = z.object({
         parsed > 1
       ) {
         context.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: 'TRACE_SAMPLE_RATE must be between 0 and 1',
         });
 
@@ -324,13 +325,12 @@ const envSchema = z.object({
       }
 
       return parsed;
-    })
-    .default('1.0'),
+    }),
 
   ALLOW_LOCAL_MODEL_IN_PROD: z
     .string()
-    .transform((value) => value === 'true' || value === '1')
-    .default('false'),
+    .default('false')
+    .transform((value) => value === 'true' || value === '1'),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;
@@ -451,37 +451,65 @@ const validateProductionSecurity = (config: EnvConfig): void => {
   }
 
   /**
-   * Validate the production AI model endpoint.
+   * Canonical AI model URL resolution & production validation.
    *
-   * A local model endpoint is allowed only when explicitly
-   * enabled for an authorized deployment.
+   * Runtime and health checks prefer AETHER_MODEL_BASE_URL over AETHER_MODEL_URL.
+   * - Setting ONLY AETHER_MODEL_BASE_URL or ONLY AETHER_MODEL_URL is valid.
+   * - Setting BOTH to different URLs fails fast to prevent split-brain routing.
+   * - Localhost endpoints are rejected in production unless ALLOW_LOCAL_MODEL_IN_PROD=true.
    */
-  let modelUrl: URL;
+  const explicitBaseUrl = process.env.AETHER_MODEL_BASE_URL?.trim();
+  const explicitModelUrl = process.env.AETHER_MODEL_URL?.trim();
 
-  try {
-    modelUrl = new URL(config.AETHER_MODEL_URL);
-  } catch {
+  if (
+    explicitBaseUrl &&
+    explicitModelUrl &&
+    explicitBaseUrl.replace(/\/+$/, '') !== explicitModelUrl.replace(/\/+$/, '')
+  ) {
     throw new Error(
-      'AETHER_MODEL_URL must be a valid URL.',
+      'Conflicting model endpoints: AETHER_MODEL_BASE_URL and AETHER_MODEL_URL must match when both are set.',
     );
+  }
+
+  const canonicalRawUrl = explicitBaseUrl || explicitModelUrl || config.AETHER_MODEL_BASE_URL;
+  const canonicalSource = explicitBaseUrl
+    ? 'AETHER_MODEL_BASE_URL'
+    : explicitModelUrl
+      ? 'AETHER_MODEL_URL'
+      : 'AETHER_MODEL_BASE_URL/AETHER_MODEL_URL (default)';
+
+  let modelUrl: URL;
+  try {
+    modelUrl = new URL(canonicalRawUrl);
+  } catch {
+    throw new Error(`${canonicalSource} must be a valid URL.`);
   }
 
   const hostname = modelUrl.hostname.toLowerCase();
-
   const isLocalhostModel =
     hostname === 'localhost' ||
     hostname === '127.0.0.1' ||
-    hostname === '::1' ||
-    modelUrl.port === '5002';
+    hostname === '::1';
 
-  if (
-    isLocalhostModel &&
-    !config.ALLOW_LOCAL_MODEL_IN_PROD
-  ) {
+  if (isLocalhostModel && !config.ALLOW_LOCAL_MODEL_IN_PROD) {
     throw new Error(
-      'AETHER_MODEL_URL points to a local model endpoint in production. Configure a production endpoint or explicitly enable ALLOW_LOCAL_MODEL_IN_PROD for an authorized on-premises deployment.',
+      `${canonicalSource} points to a local model endpoint in production. Configure a production endpoint or explicitly enable ALLOW_LOCAL_MODEL_IN_PROD for an authorized on-premises deployment.`,
     );
   }
+};
+
+/**
+ * Resolve canonical model URL consistently across parsed config.
+ */
+const normalizeCanonicalModelUrl = (config: EnvConfig): EnvConfig => {
+  const explicitBaseUrl = process.env.AETHER_MODEL_BASE_URL?.trim();
+  const explicitModelUrl = process.env.AETHER_MODEL_URL?.trim();
+  const canonical = (explicitBaseUrl || explicitModelUrl || config.AETHER_MODEL_BASE_URL).replace(/\/+$/, '');
+  return {
+    ...config,
+    AETHER_MODEL_BASE_URL: canonical,
+    AETHER_MODEL_URL: canonical,
+  };
 };
 
 /**
@@ -530,7 +558,7 @@ const parseEnv = (): EnvConfig => {
 
   validateProductionSecurity(result.data);
 
-  return result.data;
+  return normalizeCanonicalModelUrl(result.data);
 };
 
 /**

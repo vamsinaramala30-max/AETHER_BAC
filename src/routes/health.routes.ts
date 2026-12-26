@@ -91,7 +91,7 @@ router.get('/', async (_req: Request, res: Response): Promise<void> => {
  * GET /api/v1/health/email
  * Email provider diagnostic health check (never returns secrets)
  */
-router.get('/email', async (_req: Request, res: Response): Promise<void> => {
+router.get('/email', authenticate, requireAdmin, async (_req: Request, res: Response): Promise<void> => {
   try {
     const emailHealth = await emailService.checkHealth();
     res.status(200).json({

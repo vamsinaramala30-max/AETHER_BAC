@@ -17,6 +17,11 @@ export default defineConfig({
       '**/phase3-rag-memory-production.test.ts',
     ],
     globals: true,
+    setupFiles: ['src/tests/setup.ts'],
+    env: {
+      STORAGE_DRIVER: 'local',
+      ALLOW_LIVE_SUPABASE_IN_TESTS: 'false',
+    },
     hookTimeout: 60000,
     testTimeout: 180000,
     fileParallelism: false,

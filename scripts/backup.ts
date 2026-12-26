@@ -160,8 +160,20 @@ export const encryptFileWithAes256Cbc = (inputPath: string, outputPath: string, 
   fs.writeFileSync(outputPath, encrypted);
 };
 
+export const redactSecret = (text: string, secret?: string): string => {
+  if (!text) return text;
+  if (!secret) return text;
+  let out = text.split(secret).join('***REDACTED***');
+  const encoded = encodeURIComponent(secret);
+  if (encoded && encoded !== secret) {
+    out = out.split(encoded).join('***REDACTED***');
+  }
+  return out;
+};
+
 /**
- * Safely parse database connection parameters without leaking password in errors
+ * Safely parse database connection parameters without leaking password in errors.
+ * Supports passwords containing unencoded '@' characters by splitting at the last '@'.
  */
 export const parseDatabaseConnectionParams = (rawUrl: string): ParsedDbParams => {
   try {
@@ -169,15 +181,54 @@ export const parseDatabaseConnectionParams = (rawUrl: string): ParsedDbParams =>
     if ((cleanUrl.startsWith('"') && cleanUrl.endsWith('"')) || (cleanUrl.startsWith("'") && cleanUrl.endsWith("'"))) {
       cleanUrl = cleanUrl.slice(1, -1);
     }
-    const parsed = new URL(cleanUrl);
-    return {
-      host: parsed.hostname || 'localhost',
-      port: parsed.port || '5432',
-      user: decodeURIComponent(parsed.username || 'postgres'),
-      password: parsed.password ? decodeURIComponent(parsed.password) : undefined,
-      database: parsed.pathname ? parsed.pathname.replace(/^\//, '') : 'postgres',
-      sslmode: parsed.searchParams.get('sslmode') || undefined,
-    };
+    try {
+      const parsed = new URL(cleanUrl);
+      return {
+        host: parsed.hostname || 'localhost',
+        port: parsed.port || '5432',
+        user: decodeURIComponent(parsed.username || 'postgres'),
+        password: parsed.password ? decodeURIComponent(parsed.password) : undefined,
+        database: parsed.pathname ? parsed.pathname.replace(/^\//, '') : 'postgres',
+        sslmode: parsed.searchParams.get('sslmode') || undefined,
+      };
+    } catch {
+      const schemeIdx = cleanUrl.indexOf('://');
+      if (schemeIdx === -1) throw new Error('missing scheme');
+      const rest = cleanUrl.slice(schemeIdx + 3);
+      const qIdx = rest.indexOf('?');
+      const mainPart = qIdx === -1 ? rest : rest.slice(0, qIdx);
+      const queryPart = qIdx === -1 ? '' : rest.slice(qIdx + 1);
+      const lastAt = mainPart.lastIndexOf('@');
+      if (lastAt === -1) throw new Error('missing authority separator');
+      const userinfo = mainPart.slice(0, lastAt);
+      const hostpart = mainPart.slice(lastAt + 1);
+      const slashIdx = hostpart.indexOf('/');
+      const hostport = slashIdx === -1 ? hostpart : hostpart.slice(0, slashIdx);
+      const database = slashIdx === -1 ? 'postgres' : hostpart.slice(slashIdx + 1);
+      const hColon = hostport.lastIndexOf(':');
+      const host = hColon === -1 ? hostport : hostport.slice(0, hColon);
+      const port = hColon === -1 ? '5432' : hostport.slice(hColon + 1) || '5432';
+      const uColon = userinfo.indexOf(':');
+      const user = uColon === -1 ? userinfo : userinfo.slice(0, uColon);
+      const rawPass = uColon === -1 ? undefined : userinfo.slice(uColon + 1);
+      let password: string | undefined;
+      if (rawPass !== undefined) {
+        try {
+          password = decodeURIComponent(rawPass);
+        } catch {
+          password = rawPass;
+        }
+      }
+      const params = new URLSearchParams(queryPart);
+      return {
+        host: host || 'localhost',
+        port,
+        user: decodeURIComponent(user || 'postgres'),
+        password,
+        database: database || 'postgres',
+        sslmode: params.get('sslmode') || undefined,
+      };
+    }
   } catch {
     throw new Error('DATABASE_URL_INVALID: Failed to parse database connection URL.');
   }
@@ -392,8 +443,8 @@ export const runBackup = async (
       const result = spawnSync(pgDumpBin, dumpArgs, { env, stdio: 'pipe', encoding: 'utf-8' });
 
       if (result.status !== 0) {
-        const sanitizedErr = (result.stderr || result.error?.message || 'pg_dump failed')
-          .replace(new RegExp(dbParams.password || '___none___', 'g'), '***REDACTED***');
+        const rawErr = result.stderr || result.error?.message || 'pg_dump failed';
+        const sanitizedErr = redactSecret(rawErr, dbParams.password);
         throw new Error(`PG_DUMP_FAILED: ${sanitizedErr}`);
       }
 

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { UploadService } from '../../modules/upload/upload.service.js';
+import { StorageService } from '../../storage/StorageService.js';
 import { db } from '../../database/client.js';
 import { AppError } from '../../middleware/error.middleware.js';
 
@@ -13,6 +14,15 @@ describe('SEC-01 & SEC-02: File Security & Multi-Tenant Isolation', () => {
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    process.env.STORAGE_DRIVER = 'local';
+    process.env.ALLOW_LIVE_SUPABASE_IN_TESTS = 'false';
+    vi.spyOn(StorageService.prototype, 'upload').mockResolvedValue({
+      path: 'mock/test-file.txt',
+      url: 'http://localhost:5001/uploads/mock/test-file.txt',
+      driver: 'local',
+    });
+    vi.spyOn(StorageService.prototype, 'delete').mockResolvedValue(undefined);
+    vi.spyOn(StorageService.prototype, 'getFileBuffer').mockResolvedValue(Buffer.from('mock'));
     uploadService = new UploadService();
   });
 

@@ -5,7 +5,7 @@ export const chatSchema = z.object({
     .object({
       message: z.string().optional(),
       content: z.string().optional(),
-      messages: z.array(z.object({ role: z.string(), content: z.string() })).optional(),
+      messages: z.array(z.object({ role: z.string(), content: z.string() })).max(200).optional(),
       conversationId: z.string().optional(),
       conversation_id: z.string().optional(),
       workspaceId: z.string().optional(),

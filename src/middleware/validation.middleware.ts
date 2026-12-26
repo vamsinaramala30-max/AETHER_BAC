@@ -1,10 +1,10 @@
 import { Request, Response, NextFunction } from 'express';
-import { AnyZodObject, ZodError } from 'zod';
+import { z, ZodError } from 'zod';
 
 /**
  * Higher-order Express middleware factory that validates request body, query params, and route params using Zod.
  */
-export const validate = (schema: AnyZodObject) => {
+export const validate = (schema: z.ZodObject<any>) => {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const hasHttpWrappers =
@@ -29,7 +29,7 @@ export const validate = (schema: AnyZodObject) => {
       next();
     } catch (error) {
       if (error instanceof ZodError) {
-        const formattedErrors = error.errors.map((err) => ({
+        const formattedErrors = error.issues.map((err) => ({
           field: err.path.join('.').replace(/^(body|query|params)\./, ''),
           message: err.message,
         }));
