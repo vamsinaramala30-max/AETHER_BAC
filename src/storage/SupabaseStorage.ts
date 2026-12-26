@@ -87,4 +87,101 @@ export class SupabaseStorage {
     const arrayBuffer = await data.arrayBuffer();
     return Buffer.from(arrayBuffer);
   }
+
+  /**
+   * Read-only paginated recursive object listing for a bucket.
+   * Folders are identified by `item.id === null` per Supabase Storage API.
+   */
+  public async listObjects(
+    prefix: string = '',
+    bucket: string = this.defaultBucket,
+    pageSize: number = 1000,
+  ): Promise<
+    Array<{
+      path: string;
+      sizeBytes: number;
+      contentType: string | null;
+      etag: string | null;
+      createdAt: string | null;
+      updatedAt: string | null;
+    }>
+  > {
+    this.assertSafeForOperation('listObjects');
+    const safePageSize = Math.min(Math.max(1, pageSize), 1000);
+    const results: Array<{
+      path: string;
+      sizeBytes: number;
+      contentType: string | null;
+      etag: string | null;
+      createdAt: string | null;
+      updatedAt: string | null;
+    }> = [];
+
+    const walk = async (currentPrefix: string): Promise<void> => {
+      let offset = 0;
+      while (true) {
+        const { data, error } = await this.client!.storage
+          .from(bucket)
+          .list(currentPrefix, {
+            limit: safePageSize,
+            offset,
+            sortBy: { column: 'name', order: 'asc' },
+          });
+
+        if (error) {
+          logger.error(`Supabase list error at prefix '${currentPrefix}':`, error);
+          throw error;
+        }
+        if (!data || data.length === 0) break;
+
+        for (const item of data) {
+          const fullPath = currentPrefix ? `${currentPrefix}/${item.name}` : item.name;
+          if (item.id === null) {
+            await walk(fullPath);
+          } else {
+            const meta = (item.metadata || {}) as Record<string, unknown>;
+            results.push({
+              path: fullPath,
+              sizeBytes: Number(meta.size || 0),
+              contentType: typeof meta.mimetype === 'string' ? meta.mimetype : null,
+              etag: typeof meta.eTag === 'string' ? meta.eTag : null,
+              createdAt: typeof item.created_at === 'string' ? item.created_at : null,
+              updatedAt: typeof item.updated_at === 'string' ? item.updated_at : null,
+            });
+          }
+        }
+
+        if (data.length < safePageSize) break;
+        offset += safePageSize;
+      }
+    };
+
+    await walk(prefix.replace(/^\/+|\/+$/g, ''));
+    return results;
+  }
+
+  /**
+   * Read-only bucket metadata lookup (public flag, limits, allowed MIME types).
+   */
+  public async getBucketInfo(bucket: string = this.defaultBucket): Promise<{
+    id: string;
+    name: string;
+    public: boolean;
+    fileSizeLimit: number | null;
+    allowedMimeTypes: string[] | null;
+  }> {
+    this.assertSafeForOperation('getBucketInfo');
+    const { data, error } = await this.client!.storage.getBucket(bucket);
+    if (error || !data) {
+      logger.error(`Supabase getBucket error for '${bucket}':`, error);
+      throw error || new Error(`Bucket '${bucket}' metadata unavailable.`);
+    }
+    return {
+      id: data.id,
+      name: data.name,
+      public: Boolean(data.public),
+      fileSizeLimit: data.file_size_limit ?? null,
+      allowedMimeTypes: data.allowed_mime_types ?? null,
+    };
+  }
 }
