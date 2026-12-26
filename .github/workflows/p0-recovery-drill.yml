@@ -1,0 +1,370 @@
+name: P0 Recovery Drill (Manual, Isolated)
+
+# Manual-only read-only backup + isolated disposable localhost restore verification.
+# NEVER restores into production. NEVER uploads database dumps or manifests.
+# Recommended: configure PROD_DATABASE_URL with a dedicated read-only PostgreSQL role.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_disposable_only:
+        description: "Type DRILL_ONLY to confirm read-only backup + disposable localhost restore"
+        required: true
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: p0-recovery-drill
+  cancel-in-progress: false
+
+jobs:
+  recovery-drill:
+    name: Encrypted backup & disposable PG16+pgvector restore
+    if: ${{ inputs.confirm_disposable_only == 'DRILL_ONLY' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres_drill:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: drill_only_throwaway
+          POSTGRES_DB: aether_drill
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d aether_drill"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install PostgreSQL 17 client tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          if ! sudo apt-get install -y --no-install-recommends postgresql-client-17; then
+            echo "postgresql-client-17 not in default apt repo; configuring official PGDG repository..."
+            sudo apt-get install -y --no-install-recommends curl ca-certificates gnupg
+            sudo install -d /usr/share/postgresql-common/pgdg
+            sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+            CODENAME="$(. /etc/os-release && echo "${VERSION_CODENAME}")"
+            echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends postgresql-client-17
+          fi
+          # Ensure PG17 binaries take precedence if multiple client versions are installed
+          export PATH="/usr/lib/postgresql/17/bin:${PATH}"
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+          DUMP_VER="$(pg_dump --version)"
+          RESTORE_VER="$(pg_restore --version)"
+          PSQL_VER="$(psql --version)"
+          echo "$DUMP_VER"
+          echo "$RESTORE_VER"
+          echo "$PSQL_VER"
+          echo "$DUMP_VER" | grep -Eq ' 17(\.|$| )' || { echo "ERROR: pg_dump major version must be 17, got: $DUMP_VER"; exit 1; }
+          echo "$RESTORE_VER" | grep -Eq ' 17(\.|$| )' || { echo "ERROR: pg_restore major version must be 17, got: $RESTORE_VER"; exit 1; }
+          echo "$PSQL_VER" | grep -Eq ' 17(\.|$| )' || { echo "ERROR: psql major version must be 17, got: $PSQL_VER"; exit 1; }
+
+      - name: Install dependencies (ignore lifecycle scripts)
+        run: npm ci --ignore-scripts
+
+      - name: Run read-only encrypted backup and isolated disposable restore
+        env:
+          RAW_DB_URL: ${{ secrets.PROD_DATABASE_URL }}
+          SECRET_ENC_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          SECRET_HMAC_KEY: ${{ secrets.BACKUP_HMAC_SECRET }}
+          DRILL_TARGET_URL: postgresql://postgres:drill_only_throwaway@127.0.0.1:5432/aether_drill
+        run: |
+          set -euo pipefail
+
+          if [ -z "${RAW_DB_URL:-}" ]; then
+            echo "ERROR: PROD_DATABASE_URL secret is empty."
+            exit 1
+          fi
+
+          # R-03/R-04: Parse connection string strictly in Node.js (no bash printf '%b'),
+          # handle unencoded '@' in passwords via lastIndexOf('@'), verify Supabase host
+          # identity, and emit GitHub log masks without printing credential values.
+          # Write parsed safe metadata to an ephemeral 0600 file inside runner tmp only.
+          PARSED_ENV="$(mktemp /tmp/p0_parsed.XXXXXX)"
+          chmod 600 "$PARSED_ENV"
+          trap 'rm -f "$PARSED_ENV"; unset PGPASSWORD DATABASE_URL BACKUP_ENCRYPTION_KEY BACKUP_HMAC_SECRET RAW_DB_URL SECRET_ENC_KEY SECRET_HMAC_KEY' EXIT
+
+          node - "$PARSED_ENV" <<'NODE'
+          const fs = require('node:fs');
+          const outFile = process.argv[2];
+          const raw = (process.env.RAW_DB_URL || '').trim().replace(/^["']|["']$/g, '');
+          const schemeIdx = raw.indexOf('://');
+          if (schemeIdx === -1) throw new Error('Invalid DB URL scheme');
+          const rest = raw.slice(schemeIdx + 3);
+          const qIdx = rest.indexOf('?');
+          const mainPart = qIdx === -1 ? rest : rest.slice(0, qIdx);
+          const lastAt = mainPart.lastIndexOf('@');
+          if (lastAt === -1) throw new Error('Invalid DB URL authority');
+          const userinfo = mainPart.slice(0, lastAt);
+          const hostpart = mainPart.slice(lastAt + 1);
+          const slashIdx = hostpart.indexOf('/');
+          const hostport = slashIdx === -1 ? hostpart : hostpart.slice(0, slashIdx);
+          const dbName = slashIdx === -1 ? 'postgres' : hostpart.slice(slashIdx + 1);
+          const hColon = hostport.lastIndexOf(':');
+          const host = (hColon === -1 ? hostport : hostport.slice(0, hColon)).toLowerCase();
+          const uColon = userinfo.indexOf(':');
+          const user = uColon === -1 ? userinfo : userinfo.slice(0, uColon);
+          const rawPass = uColon === -1 ? '' : userinfo.slice(uColon + 1);
+          let pass = rawPass;
+          try { pass = decodeURIComponent(rawPass); } catch {}
+          const encPass = encodeURIComponent(pass);
+          const encUser = encodeURIComponent(decodeURIComponent(user));
+
+          // R-04: Verify backup source identity is Supabase before connecting.
+          if (!(host.endsWith('.supabase.co') || host.endsWith('.supabase.com'))) {
+            throw new Error('BACKUP_SOURCE_REJECTED: Source hostname is not a Supabase host.');
+          }
+
+          // Mask every sensitive fragment before exporting.
+          for (const val of [raw, pass, encPass, user, host]) {
+            if (val) console.log(`::add-mask::${val}`);
+          }
+
+          const srcUrl = `postgresql://${encUser}:${encPass}@${host}:5432/${dbName}?sslmode=require`;
+          console.log(`::add-mask::${srcUrl}`);
+
+          const shQuote = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+          const lines = [
+            `SRC_URL=${shQuote(srcUrl)}`,
+            `SRC_HOST=${shQuote(host)}`,
+            `SRC_USER=${shQuote(user)}`,
+            `SRC_PASS=${shQuote(pass)}`,
+            `SRC_DB=${shQuote(dbName)}`,
+          ];
+          fs.writeFileSync(outFile, lines.join('\n') + '\n', { mode: 0o600 });
+          console.log('Source identity verified as Supabase host (value masked).');
+          NODE
+
+          # shellcheck disable=SC1090
+          source "$PARSED_ENV"
+          rm -f "$PARSED_ENV"
+
+          # R-05: Explicit key_mode logging (ephemeral drill keys are NOT for real prod archives).
+          if [ -n "${SECRET_ENC_KEY:-}" ]; then
+            ENC_KEY="$SECRET_ENC_KEY"
+            ENC_MODE="repo_secret"
+          else
+            ENC_KEY="$(openssl rand -hex 32)"
+            ENC_MODE="ephemeral_drill_only"
+          fi
+          if [ -n "${SECRET_HMAC_KEY:-}" ]; then
+            HMAC_KEY="$SECRET_HMAC_KEY"
+            HMAC_MODE="repo_secret"
+          else
+            HMAC_KEY="$(openssl rand -hex 32)"
+            HMAC_MODE="ephemeral_drill_only"
+          fi
+          echo "::add-mask::$ENC_KEY"
+          echo "::add-mask::$HMAC_KEY"
+          echo "key_mode_encryption=${ENC_MODE} key_mode_hmac=${HMAC_MODE}"
+
+          export DATABASE_URL="$SRC_URL"
+          export BACKUP_ENCRYPTION_KEY="$ENC_KEY"
+          export BACKUP_HMAC_SECRET="$HMAC_KEY"
+          export PGOPTIONS="-c default_transaction_read_only=on"
+
+          # R-04: Confirm read-only transaction default on source before invoking pg_dump.
+          RO_STATUS="$(PGHOST="$SRC_HOST" PGPORT=5432 PGUSER="$SRC_USER" PGPASSWORD="$SRC_PASS" PGDATABASE="$SRC_DB" PGSSLMODE=require \
+            psql -X -v ON_ERROR_STOP=1 -At -c "SELECT current_setting('default_transaction_read_only');" 2>/dev/null)"
+          if [ "$RO_STATUS" != "on" ]; then
+            echo "ERROR: Source connection is not read-only (default_transaction_read_only=${RO_STATUS:-unknown})."
+            exit 1
+          fi
+          echo "Source read-only check verified: default_transaction_read_only=on"
+
+          # Perform encrypted snapshot (suppress raw stderr to avoid leaking credentials on error).
+          if ! npx tsx scripts/backup.ts >/tmp/p0_backup_stdout.log 2>/tmp/p0_backup_stderr.log; then
+            echo "ERROR: backup.ts failed (raw stderr suppressed for credential safety)."
+            rm -f /tmp/p0_backup_stdout.log /tmp/p0_backup_stderr.log
+            exit 1
+          fi
+          rm -f /tmp/p0_backup_stdout.log /tmp/p0_backup_stderr.log
+          unset SRC_PASS
+
+          BACKUP_DIR="$(ls -1d backups/backup_* | sort | tail -n 1)"
+          if [ -z "$BACKUP_DIR" ] || [ ! -f "$BACKUP_DIR/manifest.json" ]; then
+            echo "ERROR: Expected backup directory or manifest missing."
+            exit 1
+          fi
+          echo "Encrypted backup created successfully (contents not printed)."
+
+          # R-02/R-06: Hard assert restore target is strictly the disposable localhost PG16 service.
+          if [ "$DRILL_TARGET_URL" != "postgresql://postgres:drill_only_throwaway@127.0.0.1:5432/aether_drill" ]; then
+            echo "ABORT: Unexpected restore destination."
+            exit 1
+          fi
+          pg_isready -h 127.0.0.1 -p 5432 -U postgres -d aether_drill
+
+          # Unset read-only flag ONLY for the isolated disposable localhost restore.
+          unset PGOPTIONS
+          export PGHOST=127.0.0.1
+          export PGPORT=5432
+          export PGDATABASE=aether_drill
+
+          # DATABASE_URL remains set (masked) so restore.ts collision guard stays active.
+          npx tsx scripts/restore.ts "$BACKUP_DIR" \
+            --confirm-non-production \
+            --target-url "$DRILL_TARGET_URL"
+
+          # Immediately clear source DB credentials after restore verification completes.
+          unset DATABASE_URL SRC_URL
+
+          # Collect non-sensitive count-only verification summary (zero PII, zero row data).
+          # Executed strictly read-only against the disposable localhost PostgreSQL 16 instance.
+          export PGOPTIONS="-c default_transaction_read_only=on"
+          {
+            echo "key_mode_encryption=${ENC_MODE}"
+            echo "key_mode_hmac=${HMAC_MODE}"
+            echo "source_read_only=${RO_STATUS}"
+            psql "$DRILL_TARGET_URL" -X -v ON_ERROR_STOP=1 -At <<'SQL'
+          -- 1. Required extensions
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') THEN
+              RAISE EXCEPTION 'ACCEPTANCE_FAIL: pgvector extension missing after restore';
+            END IF;
+          END $$;
+          SELECT 'ext_vector=' || extversion FROM pg_extension WHERE extname = 'vector';
+
+          -- 2. Applied Prisma migrations
+          DO $$
+          BEGIN
+            IF NOT EXISTS (
+              SELECT 1 FROM information_schema.tables
+              WHERE table_schema = 'public' AND table_name = '_prisma_migrations'
+            ) THEN
+              RAISE EXCEPTION 'ACCEPTANCE_FAIL: _prisma_migrations table missing after restore';
+            END IF;
+            IF (SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL) = 0 THEN
+              RAISE EXCEPTION 'ACCEPTANCE_FAIL: zero finished migrations in _prisma_migrations';
+            END IF;
+          END $$;
+          SELECT 'migrations_finished=' || count(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL;
+
+          -- 3. Schema table count (public BASE TABLEs)
+          DO $$
+          DECLARE tbl_cnt integer;
+          BEGIN
+            SELECT count(*) INTO tbl_cnt
+            FROM information_schema.tables
+            WHERE table_schema = 'public' AND table_type = 'BASE TABLE';
+            IF tbl_cnt = 0 THEN
+              RAISE EXCEPTION 'ACCEPTANCE_FAIL: zero public base tables after restore';
+            END IF;
+          END $$;
+          SELECT 'schema_tables_total=' || count(*)
+          FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_type = 'BASE TABLE';
+
+          -- 4. Index count
+          DO $$
+          DECLARE idx_cnt integer;
+          BEGIN
+            SELECT count(*) INTO idx_cnt FROM pg_indexes WHERE schemaname = 'public';
+            IF idx_cnt = 0 THEN
+              RAISE EXCEPTION 'ACCEPTANCE_FAIL: zero public indexes after restore';
+            END IF;
+          END $$;
+          SELECT 'indexes_total=' || count(*) FROM pg_indexes WHERE schemaname = 'public';
+
+          -- 5. Constraint counts (PRIMARY KEY, FOREIGN KEY, UNIQUE)
+          DO $$
+          DECLARE
+            pk_cnt integer;
+            fk_cnt integer;
+            uq_cnt integer;
+          BEGIN
+            SELECT count(*) INTO pk_cnt FROM information_schema.table_constraints WHERE table_schema = 'public' AND constraint_type = 'PRIMARY KEY';
+            SELECT count(*) INTO fk_cnt FROM information_schema.table_constraints WHERE table_schema = 'public' AND constraint_type = 'FOREIGN KEY';
+            SELECT count(*) INTO uq_cnt FROM information_schema.table_constraints WHERE table_schema = 'public' AND constraint_type = 'UNIQUE';
+            IF pk_cnt = 0 OR fk_cnt = 0 OR uq_cnt = 0 THEN
+              RAISE EXCEPTION 'ACCEPTANCE_FAIL: missing constraints (pk=%, fk=%, unique=%)', pk_cnt, fk_cnt, uq_cnt;
+            END IF;
+          END $$;
+          SELECT 'constraints_primary_key=' || count(*) FROM information_schema.table_constraints WHERE table_schema = 'public' AND constraint_type = 'PRIMARY KEY';
+          SELECT 'constraints_foreign_key=' || count(*) FROM information_schema.table_constraints WHERE table_schema = 'public' AND constraint_type = 'FOREIGN KEY';
+          SELECT 'constraints_unique=' || count(*) FROM information_schema.table_constraints WHERE table_schema = 'public' AND constraint_type = 'UNIQUE';
+
+          -- 6. Representative read-only JOIN: workspaces <-> workspace_members <-> users
+          -- Verified against Prisma schema: Workspace (id), WorkspaceMember ("workspaceId", "userId"), User (id).
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='workspaces' AND column_name='id')
+               OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='users' AND column_name='id')
+               OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='workspace_members' AND column_name='workspaceId')
+               OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='workspace_members' AND column_name='userId') THEN
+              RAISE EXCEPTION 'ACCEPTANCE_FAIL: expected workspaces/workspace_members/users join columns missing';
+            END IF;
+          END $$;
+          SELECT 'join_workspaces_users_rows=' || count(*)
+          FROM public.workspaces w
+          JOIN public.workspace_members wm ON wm."workspaceId" = w.id
+          JOIN public.users u ON u.id = wm."userId";
+
+          -- 7. Representative read-only JOIN: conversations <-> messages
+          -- Verified against Prisma schema: Conversation (id), Message (conversation_id).
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='conversations' AND column_name='id')
+               OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='messages' AND column_name='conversation_id') THEN
+              RAISE EXCEPTION 'ACCEPTANCE_FAIL: expected conversations/messages join columns missing';
+            END IF;
+          END $$;
+          SELECT 'join_conversations_messages_rows=' || count(*)
+          FROM public.conversations c
+          JOIN public.messages m ON m.conversation_id = c.id;
+
+          -- 8. pgvector <-> L2 distance operator sanity check
+          DO $$
+          DECLARE dist double precision;
+          BEGIN
+            SELECT ('[0,0,0]'::vector <-> '[1,0,0]'::vector) INTO dist;
+            IF dist IS NULL OR abs(dist - 1.0) > 1e-6 THEN
+              RAISE EXCEPTION 'ACCEPTANCE_FAIL: pgvector <-> sanity check returned unexpected distance %', dist;
+            END IF;
+          END $$;
+          SELECT 'pgvector_l2_operator_check=PASS';
+
+          -- 9. Core table row counts (no PII or row contents)
+          SELECT table_name || '=' || (xpath('/row/cnt/text()', query_to_xml(format('SELECT count(*) AS cnt FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text::int
+          FROM information_schema.tables
+          WHERE table_schema = 'public'
+            AND table_name IN ('users','workspaces','workspace_members','projects','tasks','files','conversations','messages','notifications','sessions','oauth_accounts','refresh_tokens')
+          ORDER BY table_name;
+          SQL
+          } > /tmp/p0_recovery_summary.txt
+          unset PGOPTIONS
+
+          cat /tmp/p0_recovery_summary.txt
+
+      - name: Upload count-only non-sensitive summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p0-recovery-drill-summary
+          path: /tmp/p0_recovery_summary.txt
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Clean up temporary backup files and sensitive state
+        if: always()
+        run: |
+          rm -rf backups /tmp/p0_recovery_summary.txt /tmp/p0_backup_stdout.log /tmp/p0_backup_stderr.log /tmp/p0_parsed.*
+          unset PGPASSWORD DATABASE_URL BACKUP_ENCRYPTION_KEY BACKUP_HMAC_SECRET || true
+          echo "Temporary backup artifacts cleared."
