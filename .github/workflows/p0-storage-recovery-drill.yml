@@ -1,0 +1,136 @@
+name: P0 Storage Recovery Drill (Manual, Isolated)
+
+# Manual-only read-only encrypted Supabase Storage binary backup + isolated local restore drill.
+# NEVER deletes, overwrites, or restores into production bucket `aether-uploads`.
+# NEVER uploads encrypted/plaintext Storage archives or object metadata as GitHub artifacts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_storage_drill:
+        description: "Type STORAGE_DRILL_ONLY to confirm read-only export + isolated local verify/restore"
+        required: true
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: p0-storage-recovery-drill
+  cancel-in-progress: false
+
+jobs:
+  storage-recovery-drill:
+    name: Encrypted Storage backup & isolated restore drill
+    if: ${{ inputs.confirm_storage_drill == 'STORAGE_DRILL_ONLY' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies (ignore lifecycle scripts)
+        run: npm ci --ignore-scripts
+
+      - name: Run read-only encrypted Storage backup, dry-run verify, and local temp restore
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_STORAGE_BUCKET: aether-uploads
+          SECRET_ENC_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          SECRET_HMAC_KEY: ${{ secrets.BACKUP_HMAC_SECRET }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_SERVICE_ROLE_KEY:-}" ]; then
+            echo "ERROR: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY secrets are required."
+            exit 1
+          fi
+
+          if [ -n "${SECRET_ENC_KEY:-}" ]; then
+            ENC_KEY="$SECRET_ENC_KEY"
+            ENC_MODE="repo_secret"
+          else
+            ENC_KEY="$(openssl rand -hex 32)"
+            ENC_MODE="ephemeral_drill_only"
+          fi
+          if [ -n "${SECRET_HMAC_KEY:-}" ]; then
+            HMAC_KEY="$SECRET_HMAC_KEY"
+            HMAC_MODE="repo_secret"
+          else
+            HMAC_KEY="$(openssl rand -hex 32)"
+            HMAC_MODE="ephemeral_drill_only"
+          fi
+          echo "::add-mask::$ENC_KEY"
+          echo "::add-mask::$HMAC_KEY"
+          echo "key_mode_encryption=${ENC_MODE} key_mode_hmac=${HMAC_MODE}"
+
+          export BACKUP_ENCRYPTION_KEY="$ENC_KEY"
+          export BACKUP_HMAC_SECRET="$HMAC_KEY"
+
+          # 1. Read-only encrypted export of aether-uploads
+          npx tsx scripts/storage-backup.ts > /tmp/p0_storage_backup_meta.json
+          BACKUP_DIR="$(ls -1d backups/storage_backup_* | sort | tail -n 1)"
+          if [ -z "$BACKUP_DIR" ] || [ ! -f "$BACKUP_DIR/storage_manifest.json" ]; then
+            echo "ERROR: Storage backup directory or manifest missing."
+            exit 1
+          fi
+
+          # 2. Default dry-run verification (verifies HMAC, GCM tags, and every object SHA-256)
+          npx tsx scripts/storage-restore.ts "$BACKUP_DIR" --dry-run > /tmp/p0_storage_dryrun.json
+
+          # 3. Isolated local filesystem restore (NEVER targets Supabase)
+          rm -rf /tmp/p0_storage_restore_drill
+          npx tsx scripts/storage-restore.ts "$BACKUP_DIR" \
+            --confirm-non-production \
+            --target-local-dir /tmp/p0_storage_restore_drill > /tmp/p0_storage_restore.json
+
+          # 4. Write non-sensitive count/checksum-only summary (zero filenames, zero UUIDs, zero binaries)
+          node - <<'NODE' > /tmp/p0_storage_drill_summary.txt
+          const fs = require('node:fs');
+          const readLastJson = (p) => {
+            const lines = fs.readFileSync(p, 'utf8').trim().split(/\r?\n/).filter(Boolean);
+            return JSON.parse(lines[lines.length - 1]);
+          };
+          const bak = readLastJson('/tmp/p0_storage_backup_meta.json');
+          const dry = readLastJson('/tmp/p0_storage_dryrun.json');
+          const res = readLastJson('/tmp/p0_storage_restore.json');
+          console.log(`backup_status=${bak.status}`);
+          console.log(`backup_object_count=${bak.objectCount}`);
+          console.log(`backup_total_bytes=${bak.totalBytes}`);
+          console.log(`bundle_encrypted_sha256=${bak.bundleEncryptedSha256}`);
+          console.log(`metadata_encrypted_sha256=${bak.metadataEncryptedSha256}`);
+          console.log(`dryrun_valid=${dry.valid}`);
+          console.log(`dryrun_verified_objects=${dry.verifiedObjects}`);
+          console.log(`restore_valid=${res.valid}`);
+          console.log(`restore_restored_objects=${res.restoredObjects}`);
+          console.log(`restore_total_bytes=${res.totalBytes}`);
+          if (bak.objectCount !== dry.verifiedObjects || bak.objectCount !== res.restoredObjects) {
+            throw new Error('Object count mismatch across backup/dry-run/restore');
+          }
+          NODE
+          echo "key_mode_encryption=${ENC_MODE}" >> /tmp/p0_storage_drill_summary.txt
+          echo "key_mode_hmac=${HMAC_MODE}" >> /tmp/p0_storage_drill_summary.txt
+          cat /tmp/p0_storage_drill_summary.txt
+
+      - name: Upload count-and-checksum-only summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p0-storage-recovery-drill-summary
+          path: /tmp/p0_storage_drill_summary.txt
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Shred local archives, restored objects, and sensitive state
+        if: always()
+        run: |
+          rm -rf backups/storage_backup_* /tmp/p0_storage_restore_drill /tmp/p0_storage_backup_meta.json /tmp/p0_storage_dryrun.json /tmp/p0_storage_restore.json /tmp/p0_storage_drill_summary.txt
+          unset BACKUP_ENCRYPTION_KEY BACKUP_HMAC_SECRET SUPABASE_SERVICE_ROLE_KEY SUPABASE_URL || true
+          echo "Temporary storage backup artifacts cleared."
